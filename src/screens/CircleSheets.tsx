@@ -602,7 +602,7 @@ function PaymentForm({
                 onChange={(e) => setFineAmount(moneyInput(e.target.value))} aria-label="Fine amount"
               />
               <Button type="submit" variant="secondary" className="!px-5" disabled={busy || (!(fineAmount > 0) && !d.fine)}>
-                {fineAmount > 0 ? 'Save' : 'Remove'}
+                {fineAmount > 0 || !d.fine ? 'Save' : 'Remove'}
               </Button>
             </div>
             <input className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Reason (optional)" aria-label="Fine reason" />

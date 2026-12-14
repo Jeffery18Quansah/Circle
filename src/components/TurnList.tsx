@@ -50,7 +50,7 @@ export function TurnList({ people, turns, onTurnsChange, dateFor, locked = 0, on
   const nameOf = (t: TurnDraft) => t.holders.map((h) => byId.get(h)?.name ?? '').join(' & ')
   const caption = (t: TurnDraft, i: number) => {
     const extra = t.holders.length > 1 ? 'Shared slot, half each'
-      : (counts.get(t.holders[0])?.length ?? 0) > 1 ? 'Second slot' : ''
+      : (counts.get(t.holders[0])?.length ?? 0) > 1 ? `One of ${counts.get(t.holders[0])?.length} slots` : ''
     return [i < locked ? 'Collected' : `Collects ${dateFor(i)}`, extra].filter(Boolean).join(' · ')
   }
 
