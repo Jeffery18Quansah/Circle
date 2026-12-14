@@ -7,7 +7,7 @@ import { Share } from '@capacitor/share'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
 import type { Circle } from './db'
-import { dueDate, firstName, formatMoney, loadAllSnapshots } from './circle'
+import { dueDate, firstName, formatMoney, loadAllSnapshots, turnName } from './circle'
 import { isPro } from './pro'
 
 export const isNative = Capacitor.isNativePlatform()
@@ -100,7 +100,7 @@ const notificationId =(circleId: string, round: number) => {
 }
 
 /** Reminds the organizer at 9am the day before a collection. A Pro feature; no-op on the web. */
-export async function scheduleRoundReminder(c: Circle, round: number, memberCount: number, recipientName: string) {
+export async function scheduleRoundReminder(c: Circle, round: number, slots: number, recipientName: string) {
   if (!isNative || !isPro()) return
   try {
     const perm = await LocalNotifications.requestPermissions()
@@ -113,7 +113,7 @@ export async function scheduleRoundReminder(c: Circle, round: number, memberCoun
       notifications: [{
         id: notificationId(c.id, round),
         title: `${c.name}: collection tomorrow`,
-        body: `${formatMoney(c.amount * memberCount, c.currency)} goes to ${recipientName}. Check who still has to pay.`,
+        body: `${formatMoney(c.amount * slots, c.currency)} goes to ${recipientName}. Check who still has to pay.`,
         schedule: { at },
       }],
     })
@@ -133,9 +133,9 @@ export async function rescheduleAllReminders() {
   if (!isNative) return
   await cancelAllReminders()
   for (const s of await loadAllSnapshots()) {
-    const recipient = s.members[s.circle.currentRound]
-    if (s.circle.status === 'active' && recipient) {
-      await scheduleRoundReminder(s.circle, s.circle.currentRound, s.members.length, firstName(recipient.name))
+    const turn = s.ledger.turns[s.circle.currentRound]
+    if (s.circle.status === 'active' && turn) {
+      await scheduleRoundReminder(s.circle, s.circle.currentRound, s.ledger.rounds, turnName(turn, firstName))
     }
   }
 }

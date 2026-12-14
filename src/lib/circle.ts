@@ -1,12 +1,18 @@
-import { db, type Circle, type EventKind, type Frequency, type Member, type Payment, type Payout } from './db'
+import { db, type Circle, type EventKind, type FeeType, type Frequency, type Member, type Payment, type Payout } from './db'
 import {
   FREQUENCY_LABEL, FREQUENCY_UNIT, addPeriods, currencySymbol, daysUntil, dueDate, firstName, formatDay, formatMoney,
-  initials, isCurrentMember, owedFromEarlierRounds, relativeDue, takesPartIn, toISODay, type Owed,
+  initials, isCurrentMember, relativeDue, takesPartIn, toISODay,
 } from './rounds'
+import {
+  buildLedger, buildTurns, feeFor, payoutSplit, ringBeads, round2, shareCaption, turnName, turnsOf,
+  type Due, type Ledger, type Owed, type Turn,
+} from './ledger'
 
 export {
   FREQUENCY_LABEL, FREQUENCY_UNIT, addPeriods, currencySymbol, daysUntil, dueDate, firstName, formatDay, formatMoney,
-  initials, isCurrentMember, owedFromEarlierRounds, relativeDue, takesPartIn, toISODay, type Owed,
+  initials, isCurrentMember, relativeDue, takesPartIn, toISODay,
+  buildTurns, feeFor, payoutSplit, ringBeads, round2, shareCaption, turnName, turnsOf,
+  type Due, type Ledger, type Owed, type Turn,
 }
 
 export const uid = () =>
@@ -59,6 +65,7 @@ export function whatsappNumber(phone: string | undefined, currency: string) {
   return code ? code + local : null
 }
 
+
 // ---------- actions ----------
 
 export interface NewCircleInput {
@@ -68,15 +75,24 @@ export interface NewCircleInput {
   frequency: Frequency
   startDate: string
   color: string // theme key, see lib/theme.ts
-  members: { name: string; phone?: string }[] // already in payout order
+  feeType?: FeeType
+  feeValue?: number
+  // Each person with the rounds they collect in. Missing turns means one turn, in list order.
+  members: { name: string; phone?: string; turns?: number[] }[]
 }
 
 /** Adds one line to a circle's history. Call it inside a transaction that includes db.events. */
 const log = (circleId: string, kind: EventKind, text: string) =>
   db.events.add({ id: uid(), circleId, at: Date.now(), kind, text })
 
+/** Saves the fee only when there is one, so circles without a fee stay as they were. */
+const feeFields = (feeType?: FeeType, feeValue?: number) =>
+  feeType && feeValue && feeValue > 0 ? { feeType, feeValue } : { feeType: undefined, feeValue: undefined }
+
 export async function createCircle(input: NewCircleInput, extra: Partial<Circle> = {}) {
   const id = uid()
+  const people = input.members.map((m, i) => ({ ...m, turns: [...(m.turns?.length ? m.turns : [i])].sort((a, b) => a - b) }))
+  const slots = new Set(people.flatMap((m) => m.turns)).size
   await db.transaction('rw', [db.circles, db.members, db.events], async () => {
     await db.circles.add({
       id,
@@ -86,59 +102,127 @@ export async function createCircle(input: NewCircleInput, extra: Partial<Circle>
       frequency: input.frequency,
       startDate: input.startDate,
       color: input.color,
+      ...feeFields(input.feeType, input.feeValue),
       currentRound: 0,
       status: 'active',
       createdAt: Date.now(),
       ...extra,
     })
     await db.members.bulkAdd(
-      input.members.map((m, i) => ({ id: uid(), circleId: id, name: m.name.trim(), phone: cleanPhone(m.phone), position: i })),
+      people.map((m) => ({
+        id: uid(), circleId: id, name: m.name.trim(), phone: cleanPhone(m.phone), position: m.turns[0],
+        // Plain one-slot members keep the old shape.
+        ...(m.turns.length === 1 && m.turns[0] === people.indexOf(m) && slots === people.length ? {} : { turns: m.turns }),
+      })),
     )
-    await log(id, 'created', `Circle started with ${input.members.length} members, ${formatMoney(input.amount, input.currency)} each`)
+    const slotNote = slots === people.length ? '' : ` in ${slots} slots`
+    await log(id, 'created', `Circle started with ${people.length} members${slotNote}, ${formatMoney(input.amount, input.currency)} a slot`)
   })
   return id
 }
 
 export const paymentId = (circleId: string, round: number, memberId: string) => `${circleId}:${round}:${memberId}`
 
-/** Marks a member paid for a round, or unpaid if they already were. Returns true when now paid. */
-export async function togglePayment(c: Circle, round: number, member: Member) {
+/** The ledger as the database has it now. Use inside a transaction that includes members and payments. */
+async function currentLedger(c: Circle) {
+  const [everyone, payments] = await Promise.all([
+    db.members.where('circleId').equals(c.id).toArray(),
+    db.payments.where('circleId').equals(c.id).toArray(),
+  ])
+  return { everyone, ledger: buildLedger(c, everyone, payments) }
+}
+
+/** Adds an amount to what someone has paid for a round. */
+export async function recordPayment(c: Circle, round: number, member: Member, amount: number) {
+  if (!(amount > 0)) return
   const id = paymentId(c.id, round, member.id)
-  return db.transaction('rw', [db.payments, db.photos, db.events], async () => {
-    if (await db.payments.get(id)) {
-      await db.payments.delete(id)
-      await db.photos.delete(id)
-      await log(c.id, 'unpaid', `${member.name} marked not paid for round ${round + 1}`)
-      return false
-    }
-    await db.payments.add({ id, circleId: c.id, round, memberId: member.id, paidAt: Date.now(), amount: c.amount })
-    await log(c.id, 'paid', `${member.name} paid ${formatMoney(c.amount, c.currency)} for round ${round + 1}`)
-    return true
+  await db.transaction('rw', [db.members, db.payments, db.events], async () => {
+    const { ledger } = await currentLedger(c)
+    const d = ledger.due(member, round)
+    const row = await db.payments.get(id)
+    const paid = round2(d.paid + amount)
+    await db.payments.put({ ...(row ?? { id, circleId: c.id, round, memberId: member.id }), paidAt: Date.now(), amount: paid })
+    const left = round2(d.due - paid)
+    await log(c.id, 'paid', `${member.name} paid ${formatMoney(amount, c.currency)} for round ${round + 1}` +
+      (left > 0 ? ` (${formatMoney(left, c.currency)} still to pay)` : ''))
   })
 }
 
-/** Marks everyone who hasn't paid yet as paid. Returns the new payment ids, so the change can be undone. */
-export async function markAllPaid(c: Circle, round: number, members: Member[]) {
-  return db.transaction('rw', [db.payments, db.events], async () => {
-    const existing = await db.payments.bulkGet(members.map((m) => paymentId(c.id, round, m.id)))
-    const newlyPaid = members.filter((_, i) => !existing[i])
-    if (!newlyPaid.length) return []
-    const added = newlyPaid.map((m) => ({
-      id: paymentId(c.id, round, m.id), circleId: c.id, round, memberId: m.id, paidAt: Date.now(), amount: c.amount,
-    }))
-    await db.payments.bulkAdd(added)
-    await log(c.id, 'paid', `${newlyPaid.map((m) => m.name).join(', ')} marked paid for round ${round + 1}`)
-    return added.map((p) => p.id)
+/** Clears what someone paid for a round, with its proof. A fine stays. */
+async function clearPayment(c: Circle, round: number, member: Member) {
+  const id = paymentId(c.id, round, member.id)
+  const row = await db.payments.get(id)
+  if (!row) return
+  await db.photos.delete(id)
+  if (row.fine) {
+    await db.payments.put({ ...row, amount: 0, reference: undefined, hasPhoto: undefined })
+  } else {
+    await db.payments.delete(id)
+  }
+  await log(c.id, 'unpaid', `${member.name} marked not paid for round ${round + 1}`)
+}
+
+/**
+ * The quick tap: someone who still owes pays the rest; someone paid in full goes back to not paid.
+ * Returns true when they're now paid in full.
+ */
+export async function togglePayment(c: Circle, round: number, member: Member) {
+  const d = await db.transaction('r', [db.members, db.payments], async () => (await currentLedger(c)).ledger.due(member, round))
+  if (d.balance <= 0 && d.paid > 0) {
+    await db.transaction('rw', [db.payments, db.photos, db.events], () => clearPayment(c, round, member))
+    return false
+  }
+  await recordPayment(c, round, member, d.balance)
+  return true
+}
+
+/** What a payment row looked like before a bulk change, so the change can be undone. */
+export interface PaymentChange { id: string; before?: Payment }
+
+/** Marks everyone who still owes this round as paid in full. Returns what changed, so it can be undone. */
+export async function markAllPaid(c: Circle, round: number, members: Member[]): Promise<PaymentChange[]> {
+  return db.transaction('rw', [db.members, db.payments, db.events], async () => {
+    const { ledger } = await currentLedger(c)
+    const owing = members.map((m) => ledger.due(m, round)).filter((d) => d.balance > 0)
+    if (!owing.length) return []
+    const changes: PaymentChange[] = []
+    for (const d of owing) {
+      const id = paymentId(c.id, round, d.member.id)
+      const before = await db.payments.get(id)
+      changes.push({ id, before })
+      await db.payments.put({ ...(before ?? { id, circleId: c.id, round, memberId: d.member.id }), paidAt: Date.now(), amount: d.due })
+    }
+    await log(c.id, 'paid', `${owing.map((d) => d.member.name).join(', ')} marked paid for round ${round + 1}`)
+    return changes
   })
 }
 
 /** Reverses markAllPaid. */
-export async function undoMarkAllPaid(c: Circle, round: number, ids: string[]) {
-  if (!ids.length) return
-  await db.transaction('rw', [db.payments, db.photos, db.events], async () => {
-    await db.payments.bulkDelete(ids)
-    await db.photos.bulkDelete(ids)
-    await log(c.id, 'unpaid', `Undone: ${ids.length} marked paid for round ${round + 1}`)
+export async function undoMarkAllPaid(c: Circle, round: number, changes: PaymentChange[]) {
+  if (!changes.length) return
+  await db.transaction('rw', [db.payments, db.events], async () => {
+    for (const ch of changes) {
+      if (ch.before) await db.payments.put(ch.before)
+      else await db.payments.delete(ch.id)
+    }
+    await log(c.id, 'unpaid', `Undone: ${changes.length} marked paid for round ${round + 1}`)
+  })
+}
+
+/** Adds, changes or (with 0) removes a late fine for one person's round. */
+export async function setFine(c: Circle, round: number, member: Member, amount: number, note = '') {
+  const id = paymentId(c.id, round, member.id)
+  await db.transaction('rw', [db.payments, db.events], async () => {
+    const row = await db.payments.get(id)
+    const fine = amount > 0 ? round2(amount) : undefined
+    const fineNote = fine ? note.trim() || undefined : undefined
+    if (!row && !fine) return
+    const next: Payment = { ...(row ?? { id, circleId: c.id, round, memberId: member.id, paidAt: Date.now(), amount: 0 }), fine, fineNote }
+    if (!next.fine && !next.amount && !next.reference && !next.hasPhoto && row?.amount !== undefined) await db.payments.delete(id)
+    else await db.payments.put(next)
+    await log(c.id, 'edited', fine
+      ? `Fine of ${formatMoney(fine, c.currency)} for ${member.name}, round ${round + 1}${fineNote ? `: ${fineNote}` : ''}`
+      : `Fine removed for ${member.name}, round ${round + 1}`)
   })
 }
 
@@ -147,7 +231,7 @@ export async function setProof(c: Circle, round: number, member: Member, proof: 
   const id = paymentId(c.id, round, member.id)
   await db.transaction('rw', [db.payments, db.photos, db.events], async () => {
     const payment = await db.payments.get(id)
-    if (!payment) throw new Error('Mark them paid first.')
+    if (!payment || payment.amount === 0) throw new Error('Record a payment first.')
     const reference = proof.reference.trim() || undefined
     let hasPhoto = payment.hasPhoto
     if (proof.photo) {
@@ -166,30 +250,58 @@ export async function setProof(c: Circle, round: number, member: Member, proof: 
   })
 }
 
+/** Saves a member's turns, keeping `position` as their first one. */
+const withTurns = (m: Member, turns: number[]): Member => {
+  const sorted = [...turns].sort((a, b) => a - b)
+  return { ...m, turns: sorted, position: sorted[0] }
+}
+
+/** Swaps who collects in two rounds that haven't been paid out yet. */
+export async function swapTurns(c: Circle, a: number, b: number) {
+  if (a === b || a < c.currentRound || b < c.currentRound) throw new Error('Only turns still to come can be swapped.')
+  await db.transaction('rw', [db.members, db.payments, db.events], async () => {
+    const { everyone, ledger } = await currentLedger(c)
+    const ta = ledger.turns.find((t) => t.round === a)
+    const tb = ledger.turns.find((t) => t.round === b)
+    if (!ta || !tb) throw new Error("That turn doesn't exist.")
+    const swap = (t: number) => (t === a ? b : t === b ? a : t)
+    const changed = everyone
+      .filter((m) => m.leftRound === undefined && turnsOf(m).some((t) => t === a || t === b))
+      .map((m) => withTurns(m, turnsOf(m).map(swap)))
+    await db.members.bulkPut(changed)
+    await log(c.id, 'edited', `Swapped turns: ${turnName(ta)} now collects in round ${b + 1}, ${turnName(tb)} in round ${a + 1}`)
+  })
+}
+
 /**
- * Records the full pot as paid out for the current round and moves the circle on.
+ * Records this round's pot as paid out, less the organizer's cut, and moves the circle on.
  * Anyone who hasn't paid stays on the Unpaid list for the organizer to chase.
+ * Returns whether the circle is now complete.
  */
-export async function payOut(circle: Circle, recipient: Member, memberCount: number) {
+export async function payOut(circle: Circle) {
   const round = circle.currentRound
-  const amount = circle.amount * memberCount
-  await db.transaction('rw', [db.circles, db.payouts, db.events], async () => {
+  return db.transaction('rw', [db.circles, db.members, db.payments, db.payouts, db.events], async () => {
+    const { ledger } = await currentLedger(circle)
+    const turn = ledger.turns[round]
+    if (!turn) throw new Error('Nobody collects in this round.')
+    const split = payoutSplit(circle, ledger.pot, turn.holders.length)
     await db.payouts.put({
       id: `${circle.id}:${round}`,
       circleId: circle.id,
       round,
-      memberId: recipient.id,
-      amount,
+      memberId: turn.holders[0].id,
+      amount: split.net,
+      ...(split.fee ? { fee: split.fee } : {}),
       paidAt: Date.now(),
     })
     const next = round + 1
-    await db.circles.update(circle.id, {
-      currentRound: next,
-      status: next >= memberCount ? 'complete' : 'active',
-    })
-    await log(circle.id, 'payout', `Paid out ${formatMoney(amount, circle.currency)} to ${recipient.name} for round ${round + 1}`)
+    const finished = next >= ledger.rounds
+    await db.circles.update(circle.id, { currentRound: next, status: finished ? 'complete' : 'active' })
+    const each = turn.holders.length > 1 ? `, ${formatMoney(split.each, circle.currency)} each` : ''
+    const fee = split.fee ? ` (after ${formatMoney(split.fee, circle.currency)} fee)` : ''
+    await log(circle.id, 'payout', `Paid out ${formatMoney(split.net, circle.currency)} to ${turnName(turn)} for round ${round + 1}${each}${fee}`)
+    return finished
   })
-  return round + 1 >= memberCount
 }
 
 /** Reverses payOut: removes that round's payout and moves the circle back to it. */
@@ -205,29 +317,37 @@ export interface CircleEdit {
   name: string
   amount: number
   color: string
-  members: { id: string; name: string; phone?: string }[] // the full payout order; members left out are removed
+  feeType?: FeeType
+  feeValue?: number
+  people: { id: string; name: string; phone?: string }[] // everyone staying; people left out are removed
+  turns: string[][]                                       // the full payout order: who holds each turn
 }
 
 /** One sentence describing what an edit changed, or '' if nothing worth recording did. */
 function describeEdit(circle: Circle, current: Member[], edit: CircleEdit) {
   const before = new Map(current.map((m) => [m.id, m]))
-  const after = new Set(edit.members.map((m) => m.id))
+  const after = new Set(edit.people.map((m) => m.id))
   const parts: string[] = []
 
   if (edit.name.trim() !== circle.name) parts.push(`renamed to "${edit.name.trim()}"`)
   if (edit.amount !== circle.amount) {
     parts.push(`amount ${formatMoney(circle.amount, circle.currency)} → ${formatMoney(edit.amount, circle.currency)}`)
   }
-  const added = edit.members.filter((m) => !before.has(m.id)).map((m) => m.name.trim())
+  const oldFee = feeFor(circle, 100)
+  const newFee = feeFor({ feeType: edit.feeType, feeValue: edit.feeValue }, 100)
+  if (oldFee !== newFee || (circle.feeType ?? '') !== (newFee ? edit.feeType ?? '' : '')) {
+    parts.push(newFee ? `organizer's cut set to ${feeLabel({ feeType: edit.feeType, feeValue: edit.feeValue }, circle.currency)}` : "organizer's cut removed")
+  }
+  const added = edit.people.filter((m) => !before.has(m.id)).map((m) => m.name.trim())
   if (added.length) parts.push(`added ${added.join(', ')}`)
   const removed = current.filter((m) => !after.has(m.id)).map((m) => m.name)
   if (removed.length) parts.push(`removed ${removed.join(', ')}`)
 
-  const oldOrder = current.filter((m) => after.has(m.id)).map((m) => m.id).join()
-  const newOrder = edit.members.filter((m) => before.has(m.id)).map((m) => m.id).join()
-  if (oldOrder !== newOrder) parts.push('payout order changed')
+  const oldOrder = JSON.stringify(buildTurns(current).map((t) => t.holders.map((h) => h.id).sort()))
+  const newOrder = JSON.stringify(edit.turns.map((t) => [...t].sort()))
+  if (oldOrder !== newOrder) parts.push('turns changed')
 
-  const updated = edit.members.filter((m) => {
+  const updated = edit.people.filter((m) => {
     const old = before.get(m.id)
     return old && (old.name !== m.name.trim() || (old.phone ?? '') !== (cleanPhone(m.phone) ?? ''))
   })
@@ -239,14 +359,22 @@ function describeEdit(circle: Circle, current: Member[], edit: CircleEdit) {
 /**
  * Saves the edit screen in one transaction.
  * Removed members are marked as left, so their past payments stay in the history.
- * Anyone who has already collected can't be removed.
+ * Turns already paid out can't change, and anyone who has already collected can't be removed.
  */
 export async function updateCircle(circle: Circle, edit: CircleEdit) {
   await db.transaction('rw', [db.circles, db.members, db.events], async () => {
-    const current = (await db.members.where('circleId').equals(circle.id).sortBy('position')).filter(isCurrentMember)
-    const keep = new Set(edit.members.map((m) => m.id))
-    const removed = current.filter((m) => !keep.has(m.id))
-    if (removed.some((m) => m.position < circle.currentRound)) {
+    const everyone = await db.members.where('circleId').equals(circle.id).toArray()
+    const current = everyone.filter(isCurrentMember)
+    const turnsNow = buildTurns(everyone)
+    for (let r = 0; r < Math.min(circle.currentRound, turnsNow.length); r++) {
+      const was = turnsNow[r].holders.map((h) => h.id).sort().join()
+      if ((edit.turns[r] ?? []).slice().sort().join() !== was) throw new Error("Turns that were already paid out can't change.")
+    }
+    const turnsById = new Map<string, number[]>()
+    edit.turns.forEach((holders, r) => holders.forEach((id) => turnsById.set(id, [...(turnsById.get(id) ?? []), r])))
+    const keep = new Set(edit.people.map((m) => m.id))
+    const removed = current.filter((m) => !keep.has(m.id) || !turnsById.has(m.id))
+    if (removed.some((m) => turnsOf(m).some((t) => t < circle.currentRound))) {
       throw new Error("People who have already collected can't be removed.")
     }
     const summary = describeEdit(circle, current, edit)
@@ -255,12 +383,17 @@ export async function updateCircle(circle: Circle, edit: CircleEdit) {
     // Someone added mid-cycle only pays from the current round on.
     const byId = new Map(current.map((m) => [m.id, m]))
     await db.members.bulkPut(
-      edit.members.map((m, i) => ({
-        ...(byId.get(m.id) ?? { joinedRound: circle.currentRound }),
-        id: m.id, circleId: circle.id, name: m.name.trim(), phone: cleanPhone(m.phone), position: i,
-      })),
+      edit.people.filter((m) => turnsById.has(m.id)).map((m) => withTurns(
+        {
+          ...(byId.get(m.id) ?? { joinedRound: circle.currentRound, position: 0 }),
+          id: m.id, circleId: circle.id, name: m.name.trim(), phone: cleanPhone(m.phone),
+        },
+        turnsById.get(m.id)!,
+      )),
     )
-    await db.circles.update(circle.id, { name: edit.name.trim(), amount: edit.amount, color: edit.color })
+    await db.circles.update(circle.id, {
+      name: edit.name.trim(), amount: edit.amount, color: edit.color, ...feeFields(edit.feeType, edit.feeValue),
+    })
     if (summary) await log(circle.id, 'edited', summary)
   })
 }
@@ -276,9 +409,12 @@ export async function deleteCircle(id: string) {
   })
 }
 
-/** Starts a fresh cycle with the same people and order, one period after the last collection. */
-export async function startNextCycle(circle: Circle, members: Member[]) {
-  const nextStart = toISODay(addPeriods(circle.startDate, circle.frequency, members.length))
+/** Starts a fresh cycle with the same people, slots and order, one period after the last collection. */
+export async function startNextCycle(s: Snapshot) {
+  const { circle, members, ledger } = s
+  // Renumber turns from 0, in case someone left and the turns have a gap.
+  const order = ledger.turns.map((t) => t.round)
+  const nextStart = toISODay(addPeriods(circle.startDate, circle.frequency, ledger.rounds))
   // Not marked as a sample: a new cycle is a real circle and counts toward the free limit.
   return createCircle({
     name: circle.name,
@@ -287,7 +423,12 @@ export async function startNextCycle(circle: Circle, members: Member[]) {
     frequency: circle.frequency,
     startDate: nextStart,
     color: circle.color,
-    members: [...members].sort((a, b) => a.position - b.position),
+    feeType: circle.feeType,
+    feeValue: circle.feeValue,
+    members: [...members]
+      .sort((a, b) => a.position - b.position)
+      .map((m) => ({ name: m.name, phone: m.phone, turns: turnsOf(m).filter((t) => order.includes(t)).map((t) => order.indexOf(t)) }))
+      .filter((m) => m.turns.length > 0),
   })
 }
 
@@ -300,9 +441,18 @@ export interface Snapshot {
   everyone: Member[]    // also people who left, for history
   payments: Payment[]
   payouts: Payout[]
-  paidIds: Set<string>  // who has paid this round
-  unpaid: Member[]      // who hasn't paid this round (empty once complete)
-  owed: Owed[]          // missed payments from earlier rounds
+  ledger: Ledger        // turns, shares and who owes what
+  paidIds: Set<string>  // who has paid in full this round
+  unpaid: Member[]      // who still owes something this round (empty once complete)
+  owed: Owed[]          // earlier rounds not fully paid
+}
+
+export function makeSnapshot(circle: Circle, everyone: Member[], payments: Payment[], payouts: Payout[]): Snapshot {
+  const members = everyone.filter(isCurrentMember)
+  const ledger = buildLedger(circle, everyone, payments)
+  const paidIds = new Set(ledger.thisRound.filter((d) => d.balance <= 0).map((d) => d.member.id))
+  const unpaid = ledger.thisRound.filter((d) => d.balance > 0).map((d) => d.member)
+  return { circle, members, everyone, payments, payouts, ledger, paidIds, unpaid, owed: ledger.owed }
 }
 
 export async function loadSnapshot(circle: Circle): Promise<Snapshot> {
@@ -311,10 +461,7 @@ export async function loadSnapshot(circle: Circle): Promise<Snapshot> {
     db.payments.where('circleId').equals(circle.id).toArray(),
     db.payouts.where('circleId').equals(circle.id).toArray(),
   ])
-  const members = everyone.filter(isCurrentMember)
-  const paidIds = new Set(payments.filter((p) => p.round === circle.currentRound).map((p) => p.memberId))
-  const unpaid = circle.status === 'complete' ? [] : members.filter((m) => !paidIds.has(m.id))
-  return { circle, members, everyone, payments, payouts, paidIds, unpaid, owed: owedFromEarlierRounds(circle, everyone, payments) }
+  return makeSnapshot(circle, everyone, payments, payouts)
 }
 
 /** Every circle, newest first. */
@@ -323,28 +470,47 @@ export async function loadAllSnapshots() {
   return Promise.all(circles.map(loadSnapshot))
 }
 
+/** The turn being collected now (the last one once complete). */
+export const currentTurn = (s: Snapshot) => s.ledger.turns[Math.min(s.circle.currentRound, s.ledger.rounds - 1)]
+
+/** "GH₵50" or "2.5%" */
+export function feeLabel(c: Pick<Circle, 'feeType' | 'feeValue'>, currency: string) {
+  if (!c.feeType || !c.feeValue) return ''
+  return c.feeType === 'percent' ? `${c.feeValue}%` : formatMoney(c.feeValue, currency)
+}
+
+/** What someone still owes this round, or 0. */
+export const balanceNow = (s: Snapshot, member: Member) =>
+  s.ledger.thisRound.find((d) => d.member.id === member.id)?.balance ?? 0
+
 /** A member's own record, ready to send to them. */
 export function statementText(s: Snapshot, member: Member) {
   const c = s.circle
   const mine = s.payments.filter((p) => p.memberId === member.id)
-  const paidTotal = mine.reduce((sum, p) => sum + (p.amount ?? c.amount), 0)
+  const paidTotal = round2(mine.reduce((sum, p) => sum + s.ledger.due(member, p.round).paid, 0))
   const owing = s.owed.filter((o) => o.member.id === member.id)
-  const dueNow = s.unpaid.some((m) => m.id === member.id)
-  const payout = s.payouts.find((p) => p.memberId === member.id)
+  const dueNow = balanceNow(s, member)
+  const myTurns = s.ledger.turns.filter((t) => t.holders.some((h) => h.id === member.id))
+  const caption = shareCaption(member, s.ledger.turns, firstName)
 
   const lines = [
     `*${member.name}, ${c.name}*`,
-    `Paid: ${formatMoney(paidTotal, c.currency)} over ${mine.length} ${mine.length === 1 ? 'round' : 'rounds'}`,
+    ...(caption ? [caption] : []),
+    `Paid: ${formatMoney(paidTotal, c.currency)}`,
   ]
   if (owing.length) {
-    lines.push(`Owed: ${formatMoney(owing.length * c.amount, c.currency)} (${owing.map((o) => `round ${o.round + 1}`).join(', ')})`)
+    const total = round2(owing.reduce((sum, o) => sum + o.balance, 0))
+    lines.push(`Owed: ${formatMoney(total, c.currency)} (${owing.map((o) => `round ${o.round + 1}`).join(', ')})`)
   }
-  if (dueNow) lines.push(`Due ${formatDay(dueDate(c, c.currentRound))}: ${formatMoney(c.amount, c.currency)}`)
-  lines.push(
-    payout
-      ? `Collected: ${formatMoney(payout.amount, c.currency)} in round ${payout.round + 1}`
-      : `Collects: ${formatDay(dueDate(c, member.position))} (round ${member.position + 1})`,
-  )
+  if (dueNow > 0) lines.push(`Due ${formatDay(dueDate(c, c.currentRound))}: ${formatMoney(dueNow, c.currency)}`)
+  for (const t of myTurns) {
+    const payout = s.payouts.find((p) => p.round === t.round)
+    lines.push(
+      payout
+        ? `Collected: ${formatMoney(round2(payout.amount / t.holders.length), c.currency)} in round ${t.round + 1}`
+        : `Collects: ${formatDay(dueDate(c, t.round))} (round ${t.round + 1})`,
+    )
+  }
   lines.push('', 'Tracked with Circle')
   return lines.join('\n')
 }
@@ -368,69 +534,99 @@ export async function createSampleCircle() {
   )
   const members = await db.members.where('circleId').equals(id).sortBy('position')
   const now = Date.now()
-  const paid = (round: number, m: Member) => ({ id: paymentId(id, round, m.id), circleId: id, round, memberId: m.id, paidAt: now, amount })
+  const paid = (round: number, m: Member, part = amount) =>
+    ({ id: paymentId(id, round, m.id), circleId: id, round, memberId: m.id, paidAt: now, amount: part })
   for (const round of [0, 1]) {
     await db.payments.bulkAdd(members.map((m) => paid(round, m)))
     await db.payouts.add({ id: `${id}:${round}`, circleId: id, round, memberId: members[round].id, amount: amount * members.length, paidAt: now })
   }
-  await db.payments.bulkAdd([0, 1, 2, 4, 6].map((i) => paid(2, members[i])))
+  // Kojo has paid part of this round, to show how a part payment looks.
+  await db.payments.bulkAdd([...[0, 1, 2, 4, 6].map((i) => paid(2, members[i])), paid(2, members[7], 120)])
   return id
 }
 
 // ---------- sharing ----------
 
-const owedLine = (owed: Owed[]) =>
-  `Owed from earlier rounds: ${owed.map((o) => `${firstName(o.member.name)} (round ${o.round + 1})`).join(', ')}`
+const owedLine = (owed: Owed[], currency: string) =>
+  `Owed from earlier rounds: ${owed.map((o) => `${firstName(o.member.name)} ${formatMoney(o.balance, currency)} (round ${o.round + 1})`).join(', ')}`
 
 export function roundSummaryText(s: Snapshot) {
-  const { circle: c, members, paidIds, owed } = s
+  const { circle: c, members, paidIds, owed, ledger } = s
   const lines = [`*${c.name}*`]
   if (c.status === 'complete') {
     lines.push(`Complete: all ${members.length} members have collected.`)
   } else {
-    const recipient = members[c.currentRound]
+    const turn = currentTurn(s)
     const paid = members.filter((m) => paidIds.has(m.id)).map((m) => firstName(m.name))
-    const unpaid = s.unpaid.map((m) => firstName(m.name))
+    const unpaid = s.unpaid.map((m) => {
+      const d = ledger.due(m, c.currentRound)
+      return d.paid > 0 ? `${firstName(m.name)} (${formatMoney(d.balance, c.currency)} left)` : firstName(m.name)
+    })
     lines.push(
-      `Round ${c.currentRound + 1} of ${members.length}: ${formatMoney(c.amount * members.length, c.currency)} to ${recipient ? firstName(recipient.name) : '-'}, ${formatDay(dueDate(c, c.currentRound))}`,
+      `Round ${c.currentRound + 1} of ${ledger.rounds}: ${formatMoney(ledger.pot, c.currency)} to ${turnName(turn, firstName)}, ${formatDay(dueDate(c, c.currentRound))}`,
       '',
       `Paid (${paid.length}): ${paid.join(', ') || 'nobody yet'}`,
     )
     lines.push(unpaid.length ? `To pay (${unpaid.length}): ${unpaid.join(', ')}` : 'Everyone has paid. Thank you!')
   }
-  if (owed.length) lines.push(owedLine(owed))
+  if (owed.length) lines.push(owedLine(owed, c.currency))
   lines.push('', 'Tracked with Circle')
   return lines.join('\n')
 }
 
 /** A nudge for everyone who still owes: this round, earlier rounds, or both. */
-export function reminderText(c: Circle, unpaid: Member[], owed: Owed[] = []) {
+export function reminderText(s: Snapshot) {
+  const { circle: c, unpaid, owed } = s
   const names = [...new Set([...unpaid, ...owed.map((o) => o.member)].map((m) => firstName(m.name)))]
   const due = dueDate(c, c.currentRound)
   const lines = [`Hi ${names.join(', ')} 👋`]
   if (unpaid.length) {
-    lines.push(`Your ${formatMoney(c.amount, c.currency)} for *${c.name}* is due ${relativeDue(due) === 'today' ? 'today' : formatDay(due)}.`)
+    const when = relativeDue(due) === 'today' ? 'today' : formatDay(due)
+    lines.push(`Contributions for *${c.name}* are due ${when}:`)
+    for (const m of unpaid) lines.push(`${firstName(m.name)}: ${formatMoney(balanceNow(s, m), c.currency)}`)
   } else {
     lines.push(`A reminder about *${c.name}*.`)
   }
-  if (owed.length) lines.push(owedLine(owed))
+  if (owed.length) lines.push(owedLine(owed, c.currency))
   lines.push('Thank you!')
   return lines.join('\n')
 }
 
-/** A reminder for one person: what's due this round and any earlier rounds they missed. */
+/** A reminder for one person: what's due this round and any earlier rounds they haven't finished paying. */
 export function personalReminderText(s: Snapshot, member: Member) {
   const c = s.circle
-  const dueNow = s.unpaid.some((m) => m.id === member.id)
-  const missed = s.owed.filter((o) => o.member.id === member.id).map((o) => o.round + 1)
+  const dueNow = balanceNow(s, member)
+  const missed = s.owed.filter((o) => o.member.id === member.id)
   const lines = [`Hi ${firstName(member.name)} 👋`]
-  if (dueNow) {
+  if (dueNow > 0) {
     const due = dueDate(c, c.currentRound)
-    lines.push(`Your ${formatMoney(c.amount, c.currency)} for *${c.name}* is due ${relativeDue(due) === 'today' ? 'today' : formatDay(due)}.`)
+    lines.push(`Your ${formatMoney(dueNow, c.currency)} for *${c.name}* is due ${relativeDue(due) === 'today' ? 'today' : formatDay(due)}.`)
   }
   if (missed.length) {
-    lines.push(`Still owed from ${missed.length === 1 ? 'round' : 'rounds'} ${missed.join(', ')}: ${formatMoney(missed.length * c.amount, c.currency)}.`)
+    const total = round2(missed.reduce((sum, o) => sum + o.balance, 0))
+    const rounds = missed.map((o) => o.round + 1).join(', ')
+    lines.push(`Still owed from ${missed.length === 1 ? 'round' : 'rounds'} ${rounds}: ${formatMoney(total, c.currency)}.`)
   }
   lines.push('Thank you!')
   return lines.join('\n')
+}
+
+// ---------- single changes that can be undone ----------
+
+/** One person's payment row for a round, as it is now (to undo a change later). */
+export const getPayment = (c: Circle, round: number, member: Member) => db.payments.get(paymentId(c.id, round, member.id))
+
+/** Puts a payment row back as it was. */
+export async function restorePayment(c: Circle, round: number, member: Member, before: Payment | undefined) {
+  const id = paymentId(c.id, round, member.id)
+  await db.transaction('rw', [db.payments, db.events], async () => {
+    if (before) await db.payments.put(before)
+    else await db.payments.delete(id)
+    await log(c.id, 'unpaid', `Undone: payment change for ${member.name}, round ${round + 1}`)
+  })
+}
+
+/** Clears what someone paid for a round (a part payment too), with its proof. A fine stays. */
+export async function markNotPaid(c: Circle, round: number, member: Member) {
+  await db.transaction('rw', [db.payments, db.photos, db.events], () => clearPayment(c, round, member))
 }

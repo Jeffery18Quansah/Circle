@@ -124,3 +124,20 @@ export function shareCaption(member: Member, turns: Turn[], short: (name: string
   const partner = mine[0]?.holders.find((h) => h.id !== member.id)
   return partner ? `Shares a slot with ${short(partner.name)}` : ''
 }
+
+/** An earlier round someone hasn't finished paying. */
+export type Owed = Due
+
+/**
+ * The ring shows one bead per turn. A bead is filled once everyone holding it has paid in full,
+ * and a shared turn is labelled with both first names ("Ama Kofi" → "AK").
+ */
+export function ringBeads(turns: Turn[], paidIds: Set<string>) {
+  const beads = turns.map((t) => ({
+    id: `turn-${t.round}`,
+    name: t.holders.length > 1 ? t.holders.map((h) => h.name.trim().split(/\s+/)[0]).join(' ') : t.holders[0]?.name ?? '',
+    position: t.round,
+  }))
+  const paid = new Set(turns.filter((t) => t.holders.every((h) => paidIds.has(h.id))).map((t) => `turn-${t.round}`))
+  return { beads, paid }
+}

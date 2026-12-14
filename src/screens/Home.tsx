@@ -2,7 +2,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useNavigate } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 import {
-  createSampleCircle, daysUntil, dueDate, firstName, formatMoney, loadAllSnapshots, relativeDue, type Snapshot,
+  createSampleCircle, daysUntil, dueDate, firstName, formatMoney, loadAllSnapshots, relativeDue, ringBeads, turnName,
+  type Snapshot,
 } from '../lib/circle'
 import { FREE_CIRCLE_LIMIT, countsTowardLimit, usePro } from '../lib/pro'
 import { BRAND, getTheme, themeVars } from '../lib/theme'
@@ -85,10 +86,11 @@ function summaryLine(rows: Snapshot[]) {
   return soon ? `${unpaid} · ${soon} ${soon === 1 ? 'collection' : 'collections'} this week` : unpaid
 }
 
-function CircleRow({ circle, members, paidIds, owed }: Snapshot) {
+function CircleRow({ circle, members, paidIds, owed, ledger }: Snapshot) {
   const theme = getTheme(circle.color)
   const complete = circle.status === 'complete'
-  const recipient = members[circle.currentRound]
+  const turn = ledger.turns[circle.currentRound]
+  const ring = ringBeads(ledger.turns, paidIds)
   const due = dueDate(circle, circle.currentRound)
   const late = !complete && daysUntil(due) < 0 && paidIds.size < members.length
   const share = complete ? 1 : paidIds.size / Math.max(members.length, 1)
@@ -97,7 +99,7 @@ function CircleRow({ circle, members, paidIds, owed }: Snapshot) {
       <Link to={`/c/${circle.id}`} className="flex items-center gap-4 rounded-[24px] bg-surface p-2.5 pr-4 transition active:scale-[.99]">
         <div className="relative isolate grid size-[84px] shrink-0 place-items-center overflow-hidden rounded-[18px] bg-(--t)">
           <PatternFill theme={theme} fade={false} scale={0.7} />
-          <Ring members={members} paidIds={paidIds} recipientPosition={circle.currentRound} theme={theme} size={68} labels={false} complete={complete} />
+          <Ring members={ring.beads} paidIds={ring.paid} recipientPosition={circle.currentRound} theme={theme} size={68} labels={false} complete={complete} />
         </div>
         <div className="min-w-0 flex-1 py-1">
           <div className="flex items-baseline gap-2">
@@ -109,8 +111,8 @@ function CircleRow({ circle, members, paidIds, owed }: Snapshot) {
               'Complete'
             ) : (
               <>
-                {recipient ? firstName(recipient.name) : '-'}{' '}
-                <span className="tnum font-semibold text-ink">{formatMoney(circle.amount * members.length, circle.currency)}</span>{' '}
+                {turnName(turn, firstName)}{' '}
+                <span className="tnum font-semibold text-ink">{formatMoney(ledger.pot, circle.currency)}</span>{' '}
                 <span className={late ? 'font-semibold text-late' : ''}>{relativeDue(due)}</span>
               </>
             )}
