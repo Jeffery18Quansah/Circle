@@ -1,0 +1,13 @@
+node_modules
+dist
+android/app/build
+ios/App/Pods
+.DS_Store
+
+# Local secrets (API keys). Keep names in .env.example instead.
+.env
+.env.local
+.env.*.local
+
+# TypeScript build cache
+*.tsbuildinfo

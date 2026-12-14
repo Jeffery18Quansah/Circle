@@ -1,0 +1,67 @@
+@import "@fontsource-variable/bricolage-grotesque";
+@import "@fontsource-variable/figtree";
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --color-page: #FFFFFF;
+  --color-surface: #F5F3F1;    /* cards and rows on white */
+  --color-ink: #1B1530;        /* aubergine ink */
+  --color-ink-soft: #5E5872;
+  --color-ink-faint: #716C85;  /* darkest "faint" that still reads 4.5:1 on page and surface */
+  --color-line: #E6E2E9;
+  --color-late: #BF3328;
+  --color-late-soft: #FBE4E1;
+}
+
+/* Dark mode follows the phone's setting. Every text colour here reads at 4.5:1 or more on page and surface. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-page: #15121F;
+    --color-surface: #221E2F;
+    --color-ink: #F2F0F7;
+    --color-ink-soft: #BDB8CB;
+    --color-ink-faint: #9C96AE;
+    --color-line: #363047;
+    --color-late: #FF8070;
+    --color-late-soft: #3B1F26;
+  }
+}
+
+/* The active theme (Cobalt). Screens override these with the circle's own colours, see themeVars(). */
+:root {
+  color-scheme: light dark; /* native pickers and scrollbars follow the mode too */
+  --t: #2547D0; --t-deep: #18308F; --t-on: #FFFFFF;
+  --t-soft-light: #E6EBFC; --t-soft-dark: #191E46;
+  --t-text-light: #2547D0; --t-text-dark: #6F86E0;
+  --t-accent: #FFC93C; --t-accent-on: #1B1530;
+}
+
+/* Pick each theme's light or dark value. Set on every element so it uses that element's own theme. */
+* { --t-soft: var(--t-soft-light); --t-text: var(--t-text-light); }
+@media (prefers-color-scheme: dark) {
+  * { --t-soft: var(--t-soft-dark); --t-text: var(--t-text-dark); }
+}
+
+html, body, #root { min-height: 100%; }
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+:focus-visible { outline: 2.5px solid currentColor; outline-offset: 2px; border-radius: 10px; }
+.tnum { font-variant-numeric: tabular-nums; }
+.pt-safe { padding-top: max(env(safe-area-inset-top), 16px); }
+.pb-safe { padding-bottom: max(env(safe-area-inset-bottom), 16px); }
+/* Screens with the bottom tab bar (64px tall, plus the phone's safe area). */
+.pb-tabbar { padding-bottom: calc(env(safe-area-inset-bottom) + 104px); }
+.bottom-tabbar { bottom: calc(env(safe-area-inset-bottom) + 64px); }
+input[type="date"]::-webkit-calendar-picker-indicator { opacity: .55; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

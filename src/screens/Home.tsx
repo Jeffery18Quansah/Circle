@@ -1,0 +1,152 @@
+import { useLiveQuery } from 'dexie-react-hooks'
+import { Link, useNavigate } from 'react-router-dom'
+import { Plus } from 'lucide-react'
+import {
+  createSampleCircle, daysUntil, dueDate, firstName, formatMoney, loadAllSnapshots, relativeDue, type Snapshot,
+} from '../lib/circle'
+import { FREE_CIRCLE_LIMIT, countsTowardLimit, usePro } from '../lib/pro'
+import { BRAND, getTheme, themeVars } from '../lib/theme'
+import { Ring } from '../components/Ring'
+import { Gathering, PatternBand, PatternFill } from '../components/Art'
+import { Button, Logo } from '../components/ui'
+
+export default function Home() {
+  const navigate = useNavigate()
+  const pro = usePro()
+  const rows = useLiveQuery(loadAllSnapshots)
+
+  const ownCount = rows?.filter((r) => countsTowardLimit(r.circle)).length ?? 0
+  const startNew = () => navigate(!pro && ownCount >= FREE_CIRCLE_LIMIT ? '/pro?from=new' : '/new')
+
+  if (!rows) return null
+
+  const active = rows.filter((r) => r.circle.status === 'active')
+  const done = rows.filter((r) => r.circle.status === 'complete')
+  const empty = rows.length === 0
+
+  return (
+    <div className="pb-tabbar min-h-dvh">
+      <PatternBand theme={BRAND}>
+        <div className={`pt-safe px-5 ${empty ? 'pb-2' : 'pb-9'}`}>
+          <header className="flex h-12 items-center justify-between">
+            <Logo height={30} />
+            {pro ? (
+              <span className="rounded-full bg-(--t-accent) px-3 py-1 text-[13px] font-bold text-(--t-accent-on)">Pro</span>
+            ) : (
+              <Link to="/pro" className="rounded-full bg-white px-4 py-2 text-[14px] font-bold text-(--t-deep)">Go Pro</Link>
+            )}
+          </header>
+          {empty ? (
+            <Gathering theme={BRAND} className="mx-auto mt-4 w-full max-w-[360px]" />
+          ) : (
+            <>
+              <h1 className="mt-7 font-display text-[36px] font-bold leading-[1.05] tracking-tight">Your circles</h1>
+              <p className="mt-2 text-[16px] opacity-85">{summaryLine(rows)}</p>
+            </>
+          )}
+        </div>
+      </PatternBand>
+
+      {empty ? (
+        <Empty onCreate={startNew} />
+      ) : (
+        <div className="px-5 pt-8">
+          <ul className="space-y-3">
+            {active.map((r) => <CircleRow key={r.circle.id} {...r} />)}
+          </ul>
+
+          {done.length > 0 && (
+            <>
+              <h2 className="mt-10 font-display text-[20px] font-semibold">Finished</h2>
+              <ul className="mt-3 space-y-3">
+                {done.map((r) => <CircleRow key={r.circle.id} {...r} />)}
+              </ul>
+            </>
+          )}
+
+          <div className="bottom-tabbar pointer-events-none fixed inset-x-0 z-20 mx-auto flex max-w-md justify-end px-5 pb-4">
+            <Button onClick={startNew} className="pointer-events-auto shadow-[0_12px_28px_-10px_rgba(37,71,208,.75)]">
+              <Plus size={20} strokeWidth={2.5} /> New circle
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function summaryLine(rows: Snapshot[]) {
+  const active = rows.filter((r) => r.circle.status === 'active')
+  const owing = rows.reduce((sum, r) => sum + r.unpaid.length + r.owed.length, 0)
+  if (active.length === 0 && owing === 0) return 'All done. Start a new circle when you’re ready.'
+  if (owing === 0) return 'Everyone is paid up.'
+  const soon = active.filter((r) => daysUntil(dueDate(r.circle, r.circle.currentRound)) <= 7).length
+  const unpaid = `${owing} unpaid`
+  return soon ? `${unpaid} · ${soon} ${soon === 1 ? 'collection' : 'collections'} this week` : unpaid
+}
+
+function CircleRow({ circle, members, paidIds, owed }: Snapshot) {
+  const theme = getTheme(circle.color)
+  const complete = circle.status === 'complete'
+  const recipient = members[circle.currentRound]
+  const due = dueDate(circle, circle.currentRound)
+  const late = !complete && daysUntil(due) < 0 && paidIds.size < members.length
+  const share = complete ? 1 : paidIds.size / Math.max(members.length, 1)
+  return (
+    <li style={themeVars(theme)}>
+      <Link to={`/c/${circle.id}`} className="flex items-center gap-4 rounded-[24px] bg-surface p-2.5 pr-4 transition active:scale-[.99]">
+        <div className="relative isolate grid size-[84px] shrink-0 place-items-center overflow-hidden rounded-[18px] bg-(--t)">
+          <PatternFill theme={theme} fade={false} scale={0.7} />
+          <Ring members={members} paidIds={paidIds} recipientPosition={circle.currentRound} theme={theme} size={68} labels={false} complete={complete} />
+        </div>
+        <div className="min-w-0 flex-1 py-1">
+          <div className="flex items-baseline gap-2">
+            <h3 className="truncate font-display text-[18px] font-semibold leading-tight">{circle.name}</h3>
+            {circle.sample && <span className="shrink-0 text-[12px] font-medium text-ink-faint">Sample</span>}
+          </div>
+          <p className="mt-1 truncate text-[15px] text-ink-soft">
+            {complete ? (
+              'Complete'
+            ) : (
+              <>
+                {recipient ? firstName(recipient.name) : '-'}{' '}
+                <span className="tnum font-semibold text-ink">{formatMoney(circle.amount * members.length, circle.currency)}</span>{' '}
+                <span className={late ? 'font-semibold text-late' : ''}>{relativeDue(due)}</span>
+              </>
+            )}
+          </p>
+          <div className="mt-2.5 flex items-center gap-2.5">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-line">
+              <div className="h-full rounded-full bg-(--t)" style={{ width: `${share * 100}%` }} />
+            </div>
+            <span className="tnum text-[13px] text-ink-faint">
+              {complete ? 'Done' : `${paidIds.size}/${members.length}`}
+              {owed.length > 0 && <span className="font-semibold text-late"> · {owed.length} owed</span>}
+            </span>
+          </div>
+        </div>
+      </Link>
+    </li>
+  )
+}
+
+function Empty({ onCreate }: { onCreate: () => void }) {
+  const navigate = useNavigate()
+  return (
+    <div className="px-5 pt-10">
+      <h1 className="font-display text-[34px] font-bold leading-[1.05] tracking-tight">Run your susu without the notebook</h1>
+      <p className="mt-3 text-[17px] leading-relaxed text-ink-soft">
+        Track who’s paid and whose turn it is. Share updates on WhatsApp.
+      </p>
+      <div className="mt-8 flex flex-col gap-3">
+        <Button onClick={onCreate}><Plus size={20} strokeWidth={2.5} /> Create a circle</Button>
+        <Button variant="secondary" onClick={async () => navigate(`/c/${await createSampleCircle()}`)}>
+          Try a sample circle
+        </Button>
+        <Link to="/backup" className="py-2 text-center text-[15px] font-semibold text-ink-soft">
+          Restore from a backup
+        </Link>
+      </div>
+    </div>
+  )
+}
