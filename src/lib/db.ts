@@ -10,18 +10,23 @@ export interface Circle {
   frequency: Frequency
   startDate: string       // yyyy-mm-dd of the first collection
   color: string           // theme key (see lib/theme.ts)
-  currentRound: number    // 0-based; equals members.length when complete
+  currentRound: number    // 0-based; equals the number of turns when complete
   status: 'active' | 'complete'
   sample?: boolean        // the demo circle doesn't count toward the free limit
+  feeType?: FeeType       // the organizer's cut, taken from each payout; missing means none
+  feeValue?: number       // an amount, or a percentage of the pot
   createdAt: number
 }
+
+export type FeeType = 'fixed' | 'percent'
 
 export interface Member {
   id: string
   circleId: string
   name: string
   phone?: string
-  position: number        // payout order, 0-based
+  position: number        // payout order, 0-based; always their first turn
+  turns?: number[]        // rounds they collect in, sorted; missing means [position]. Two people on one turn share it.
   joinedRound?: number    // first round this member pays for; missing means from the start
   leftRound?: number      // set when removed; they stay for history but no longer take part
 }
@@ -31,8 +36,10 @@ export interface Payment {
   circleId: string
   round: number
   memberId: string
-  paidAt: number
-  amount?: number         // what was paid; missing on older records, which used the circle's amount
+  paidAt: number          // when they last paid something
+  amount?: number         // paid so far for this round; missing on older records, which means paid in full
+  fine?: number           // a late fine the organizer added; it adds to what's due this round
+  fineNote?: string
   reference?: string      // mobile money or bank reference, as proof
   hasPhoto?: boolean      // a receipt photo is stored in `photos` under the same id
 }
@@ -67,7 +74,8 @@ export interface Payout {
   circleId: string
   round: number
   memberId: string
-  amount: number
+  amount: number          // what the recipients got, after the fee
+  fee?: number            // the organizer's cut from this payout
   paidAt: number
 }
 
