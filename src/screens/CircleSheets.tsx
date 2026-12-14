@@ -1,7 +1,8 @@
 // Bottom sheets used only by the circle screen (CircleDetail).
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Camera, Check, Receipt, Send } from 'lucide-react'
+import { Camera, Check, Copy, Link2, Link2Off, Receipt, Send } from 'lucide-react'
+import { createMemberLink, getMemberLink, turnOffMemberLink } from '../lib/share-links'
 import { db, type Member, type Payment } from '../lib/db'
 import {
   dueDate, firstName, formatDay, formatMoney, paymentId, setProof, statementText, takesPartIn, type Snapshot,
@@ -327,6 +328,126 @@ export function HistorySheet({ open, onClose, circleId }: HistorySheetProps) {
         <Button variant="ghost" className="w-full" onClick={onClose}>Done</Button>
       </div>
     </Sheet>
+  )
+}
+
+// ---------- member link ----------
+
+interface MemberLinkSheetProps {
+  open: boolean
+  onClose: () => void
+  circleId: string
+  circleName: string
+  signedIn: boolean
+  onSignIn: () => void
+  onLinkChange: (link: string | null) => void // keeps the circle screen's share messages up to date
+}
+
+/** Make, share or turn off the circle's read-only link for members. */
+export function MemberLinkSheet({ open, onClose, ...rest }: MemberLinkSheetProps) {
+  return (
+    <Sheet open={open} onClose={onClose} label="Member link">
+      {/* Mounted only while open, so it checks the link afresh each time. */}
+      {open && <MemberLinkBody {...rest} onDone={onClose} />}
+    </Sheet>
+  )
+}
+
+type LinkState = { status: 'loading' } | { status: 'ready'; link: string | null } | { status: 'failed' }
+
+function MemberLinkBody({
+  circleId, circleName, signedIn, onSignIn, onLinkChange, onDone,
+}: Omit<MemberLinkSheetProps, 'open' | 'onClose'> & { onDone: () => void }) {
+  const [state, setState] = useState<LinkState>(signedIn ? { status: 'loading' } : { status: 'ready', link: null })
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [copied, setCopied] = useState(false)
+
+  const load = () => {
+    setState({ status: 'loading' })
+    getMemberLink(circleId)
+      .then((link) => { setState({ status: 'ready', link }); onLinkChange(link) })
+      .catch(() => setState({ status: 'failed' }))
+  }
+
+  useEffect(() => {
+    if (signedIn) load()
+    // Once, when the sheet opens (this part is only mounted while it is open).
+  }, [])
+
+  const change = (action: () => Promise<string | null>) => {
+    setBusy(true)
+    setMessage('')
+    setCopied(false)
+    action()
+      .then((link) => { setState({ status: 'ready', link }); onLinkChange(link) })
+      .catch((e: Error) => setMessage(e.message))
+      .finally(() => setBusy(false))
+  }
+
+  const copy = (link: string) => {
+    navigator.clipboard?.writeText(link)
+      .then(() => setCopied(true))
+      .catch(() => setMessage("Couldn't copy. Press and hold the link to copy it."))
+  }
+
+  const link = state.status === 'ready' ? state.link : null
+
+  return (
+    <>
+      <h2 className="font-display text-[24px] font-bold">Member link</h2>
+      <p className="mt-1 text-[15px] text-ink-soft">
+        Members can follow the circle from a link: who has paid, the schedule and the history.
+        Phone numbers, photos and references stay private.
+      </p>
+
+      <div className="mt-5" aria-live="polite">
+        {!signedIn ? (
+          <>
+            <p className="rounded-2xl bg-surface p-4 text-[15px]">Sign in first, so the circle is saved online where members can see it.</p>
+            <Button className="mt-4 w-full" onClick={onSignIn}>Sign in</Button>
+          </>
+        ) : state.status === 'loading' ? (
+          <p className="rounded-2xl bg-surface p-4 text-[15px] text-ink-soft">Checking for a link…</p>
+        ) : state.status === 'failed' ? (
+          <>
+            <p className="rounded-2xl bg-late-soft p-4 text-[15px] font-medium text-late">Couldn't check the link. Check your connection.</p>
+            <Button variant="secondary" className="mt-4 w-full" onClick={load}>Try again</Button>
+          </>
+        ) : link ? (
+          <>
+            <p className="select-all break-all rounded-2xl bg-surface p-4 text-[15px] font-medium">{link}</p>
+            <div className="mt-4 flex flex-col gap-2">
+              <Button onClick={() => shareText(`Follow ${circleName} here, see who has paid and when you collect:\n${link}`)}>
+                <Send size={18} /> Send to members
+              </Button>
+              <Button variant="secondary" onClick={() => copy(link)}>
+                {copied ? <><Check size={18} /> Copied</> : <><Copy size={18} /> Copy link</>}
+              </Button>
+              <Button
+                variant="ghost"
+                className="!text-late"
+                disabled={busy}
+                onClick={() => change(() => turnOffMemberLink(circleId).then(() => null))}
+              >
+                <Link2Off size={18} /> Turn off link
+              </Button>
+            </div>
+            <p className="mt-2 text-center text-[14px] text-ink-soft">Turning it off stops it at once. You can make a new one.</p>
+          </>
+        ) : (
+          <Button className="w-full" disabled={busy} onClick={() => change(() => createMemberLink(circleId))}>
+            <Link2 size={18} /> Make a link
+          </Button>
+        )}
+      </div>
+
+      {message && <p role="alert" className="mt-4 text-[15px] font-semibold text-late">{message}</p>}
+
+      <div className="mt-4 pb-2">
+        <Button variant="ghost" className="w-full" onClick={onDone}>Done</Button>
+      </div>
+    </>
   )
 }
 

@@ -1,10 +1,10 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
-  ArrowLeft, BellRing, Check, ChevronRight, FileSpreadsheet, FileText, History, MoreHorizontal, Pencil, RotateCcw,
-  Share2, Trash2,
+  ArrowLeft, BellRing, Check, ChevronRight, FileSpreadsheet, FileText, History, Link2, MoreHorizontal, Pencil,
+  RotateCcw, Share2, Trash2,
 } from 'lucide-react'
 import { db, type Member } from '../lib/db'
 import {
@@ -14,6 +14,8 @@ import {
 } from '../lib/circle'
 import { FREE_CIRCLE_LIMIT, countsTowardLimit, usePro } from '../lib/pro'
 import { circleSpreadsheet, spreadsheetFileName } from '../lib/export'
+import { getMemberLink, memberLinksAvailable } from '../lib/share-links'
+import { useAccount } from '../lib/cloud'
 import { getTheme, themeVars } from '../lib/theme'
 import { goBack } from '../lib/nav'
 import {
@@ -24,7 +26,7 @@ import { Calabash, PatternBand } from '../components/Art'
 import { WhatsAppButton } from '../components/WhatsAppButton'
 import { Button, IconButton, MarkPaidButton, Sheet, Toast, useToast } from '../components/ui'
 import {
-  HistorySheet, PayoutSheet, ProofButton, ProofSheet, RoundSheet, StatementsSheet, UnmarkSheet, hasProof,
+  HistorySheet, MemberLinkSheet, PayoutSheet, ProofButton, ProofSheet, RoundSheet, StatementsSheet, UnmarkSheet, hasProof,
   type PaymentTarget,
 } from './CircleSheets'
 
@@ -41,13 +43,22 @@ export default function CircleDetail() {
   const [history, setHistory] = useState(false)
   const [proofFor, setProofFor] = useState<PaymentTarget | null>(null)
   const [unmarkFor, setUnmarkFor] = useState<PaymentTarget | null>(null)
+  const [linkSheet, setLinkSheet] = useState(false)
+  const [memberLink, setMemberLink] = useState<string | null>(null)
   const toast = useToast()
   const pro = usePro()
+  const account = useAccount()
 
   const snapshot = useLiveQuery(async () => {
     const circle = await db.circles.get(id)
     return circle ? loadSnapshot(circle) : null
   }, [id])
+
+  // The member link is added to shared messages, so look it up once when signed in.
+  useEffect(() => {
+    if (!account || !memberLinksAvailable) return
+    getMemberLink(id).then(setMemberLink).catch(() => setMemberLink(null))
+  }, [account, id])
 
   if (snapshot === undefined) return null
   if (snapshot === null) {
@@ -138,7 +149,10 @@ export default function CircleDetail() {
     navigate(`/c/${nextId}`, { replace: true })
   }
 
-  const share = () => shareText(roundSummaryText(snapshot))
+  /** Adds the member link, when there is one, to a message for the group. */
+  const withLink = (text: string) => (account && memberLink ? `${text}\n\nSee who has paid: ${memberLink}` : text)
+
+  const share = () => shareText(withLink(roundSummaryText(snapshot)))
 
   return (
     <div className="min-h-dvh pb-40" style={themeVars(theme)}>
@@ -338,7 +352,7 @@ export default function CircleDetail() {
             </Button>
           ) : (
             <div className="flex gap-2">
-              <Button className="flex-1" onClick={() => shareText(reminderText(circle, unpaid, owed))}>
+              <Button className="flex-1" onClick={() => shareText(withLink(reminderText(circle, unpaid, owed)))}>
                 <BellRing size={18} /> Remind {unpaid.length}
               </Button>
               <Button variant="secondary" className="!px-5" onClick={markAll}>Mark all paid</Button>
@@ -359,6 +373,15 @@ export default function CircleDetail() {
         onProof={(r, member) => setProofFor({ round: r, member })}
       />
       <StatementsSheet open={statements} onClose={() => setStatements(false)} snapshot={snapshot} />
+      <MemberLinkSheet
+        open={linkSheet}
+        onClose={() => setLinkSheet(false)}
+        circleId={circle.id}
+        circleName={circle.name}
+        signedIn={account !== null}
+        onSignIn={() => { setLinkSheet(false); navigate('/account') }}
+        onLinkChange={setMemberLink}
+      />
       <HistorySheet open={history} onClose={() => setHistory(false)} circleId={circle.id} />
       {/* After RoundSheet, so these open on top of it. */}
       <ProofSheet target={proofFor} onClose={() => setProofFor(null)} snapshot={snapshot} />
@@ -378,6 +401,9 @@ export default function CircleDetail() {
             <FileText size={20} /> Statements
             {!pro && <span className="ml-auto rounded-full bg-(--t-accent) px-2 py-0.5 text-[12px] font-bold text-(--t-accent-on)">Pro</span>}
           </MenuItem>
+          {memberLinksAvailable && (
+            <MenuItem onClick={() => { setMenu(false); setLinkSheet(true) }}><Link2 size={20} /> Member link</MenuItem>
+          )}
           <MenuItem onClick={() => { setMenu(false); setHistory(true) }}><History size={20} /> History</MenuItem>
           <MenuItem onClick={() => { setMenu(false); exportSpreadsheet() }}><FileSpreadsheet size={20} /> Export spreadsheet</MenuItem>
           <MenuItem onClick={() => { setMenu(false); navigate(`/c/${circle.id}/edit`) }}><Pencil size={20} /> Edit circle</MenuItem>

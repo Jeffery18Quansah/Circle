@@ -6,6 +6,7 @@ import { db } from '../lib/db'
 import {
   type Backup, backupFileName, createBackup, lastBackupAt, parseBackup, rememberBackupSaved, restoreBackup,
 } from '../lib/backup'
+import { useAccount } from '../lib/cloud'
 import { BRAND } from '../lib/theme'
 import { goBack } from '../lib/nav'
 import { rescheduleAllReminders, saveTextFile, success } from '../lib/native'
@@ -26,6 +27,7 @@ export default function BackupScreen() {
   const [pending, setPending] = useState<Backup | null>(null) // a checked file, waiting for confirmation
   const [error, setError] = useState<string | null>(null)
   const toast = useToast()
+  const account = useAccount()
 
   const circleIds = useLiveQuery(() => db.circles.toCollection().primaryKeys())
 
@@ -84,7 +86,12 @@ export default function BackupScreen() {
             <IconButton label="Back" onClick={() => goBack(navigate, '/settings')} className="-ml-2"><ArrowLeft size={22} /></IconButton>
           </header>
           <div className="mt-3">
-            <PageTitle title="Backup" subtitle="Your circles live only on this phone. Keep a copy somewhere safe." />
+            <PageTitle
+              title="Backup"
+              subtitle={account
+                ? 'Your circles are also saved online. A backup file is an extra copy you keep.'
+                : 'Your circles live only on this phone. Keep a copy somewhere safe.'}
+            />
           </div>
         </div>
       </PatternBand>

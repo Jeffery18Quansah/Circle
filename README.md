@@ -31,6 +31,9 @@ Change `appId` in `capacitor.config.ts` before publishing.
 | `src/lib/native.ts` | Haptics, share sheet, file saving, Android back button, local notifications (with web fallbacks) |
 | `src/lib/backup.ts` | Backup file: create, check and restore (history and photos included) |
 | `src/lib/cloud.ts` | Supabase connection and email-code sign-in |
+| `src/lib/share-links.ts` | Make, read and turn off member links |
+| `src/view/`, `view.html` | The read-only member page |
+| `src/lib/rounds.ts` | Date, money and round helpers with no database code (shared by both pages) |
 | `src/lib/sync.ts` | Keeps the phone and the cloud copy in step |
 | `supabase/migrations/` | Database tables and access rules, run once in Supabase |
 | `src/lib/export.ts` | Spreadsheet (CSV) export of one circle |
@@ -64,7 +67,7 @@ The phone's own database stays what the screens read, so the app works offline (
 
 To switch it on:
 
-1. In Supabase, create a project. Open **SQL Editor**, paste `supabase/migrations/0001_cloud_copy.sql` and run it.
+1. In Supabase, create a project. Open **SQL Editor** and run each file in `supabase/migrations/`, in order (`0001`, then `0002`).
 2. **Authentication > Sign In / Providers > Email**: keep Email on. Sign-in uses a code, not a link.
 3. **Authentication > Emails > Templates**: in both **Magic Link** and **Confirm signup**, add the code to the
    message, e.g. `<p>Your Circle code: <strong>{{ .Token }}</strong></p>`.
@@ -77,3 +80,21 @@ Before real users sign in, add your own email sender under **Authentication > Em
 (for example Resend or Brevo).
 
 Without the two values the app runs as before, with no Account option.
+
+## Member links (read-only page for members)
+
+From a circle's ⋯ menu, **Member link** makes a link members can open in any browser. They see the round,
+who has paid, the schedule, what's owed and the history, but never phone numbers, photos or payment references.
+The database builds that trimmed view (`get_shared_circle` in `supabase/migrations/0003_member_links.sql`);
+the page itself is `view.html` + `src/view/`, a separate small page from the organizer app.
+
+To switch it on:
+
+1. Run `supabase/migrations/0003_member_links.sql` in Supabase's SQL Editor.
+2. Put the project on GitHub, then in Vercel: **Add New > Project > Import** the repository.
+   Vercel detects Vite. Under **Environment Variables** add `VITE_SUPABASE_URL`,
+   `VITE_SUPABASE_PUBLISHABLE_KEY` and `VITE_SHARE_BASE_URL` (the site's address, e.g. `https://circle-xyz.vercel.app`).
+3. Put the same `VITE_SHARE_BASE_URL` in `.env.local` and restart `npm run dev`.
+
+For testing on this computer only, `VITE_SHARE_BASE_URL=http://localhost:5173` works: `npm run dev` serves `/v/<token>` too.
+`vercel.json` sends `/v/<token>` to the member page on Vercel.

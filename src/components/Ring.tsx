@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { animate, motion, useReducedMotion } from 'motion/react'
-import { initials } from '../lib/circle'
+import { initials } from '../lib/rounds'
 import { mix, type Theme } from '../lib/theme'
 
 interface RingMember { id: string; name: string; position: number }
