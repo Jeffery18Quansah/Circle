@@ -64,8 +64,11 @@ export interface Ledger {
   owed: Due[]                    // earlier rounds not fully paid
 }
 
+/** The parts of a payment the ledger needs (the member page gets only these). */
+export type LedgerPayment = Pick<Payment, 'round' | 'memberId' | 'amount' | 'fine'>
+
 export function buildLedger(
-  c: Pick<Circle, 'amount' | 'currentRound' | 'status'>, everyone: Member[], payments: Payment[],
+  c: Pick<Circle, 'amount' | 'currentRound' | 'status'>, everyone: Member[], payments: LedgerPayment[],
 ): Ledger {
   const turns = buildTurns(everyone)
   const shares = new Map(

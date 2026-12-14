@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AnimatePresence, Reorder, motion, useDragControls } from 'motion/react'
-import { ArrowLeft, GripVertical, Shuffle, UserPlus, X } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import { ArrowLeft, Shuffle, UserPlus, X } from 'lucide-react'
 import {
   CURRENCIES, FREQUENCY_LABEL, FREQUENCY_UNIT, MAX_MEMBERS, addPeriods, createCircle, currencySymbol,
   formatDay, formatMoney, toISODay, uid,
 } from '../lib/circle'
-import type { Frequency } from '../lib/db'
+import type { FeeType, Frequency } from '../lib/db'
 import { db } from '../lib/db'
 import { THEMES, getTheme, themeVars } from '../lib/theme'
 import { scheduleRoundReminder, success, tap } from '../lib/native'
@@ -14,9 +14,10 @@ import { FREE_CIRCLE_LIMIT, countsTowardLimit, usePro } from '../lib/pro'
 import { goBack } from '../lib/nav'
 import { BeadPath, Calabash, PatternBand, Trio } from '../components/Art'
 import { ThemePicker } from '../components/ThemePicker'
+import { FeeField, feeToSave } from '../components/FeeField'
+import { TurnList, syncTurns, turnsByPerson, type PersonDraft, type TurnDraft } from '../components/TurnList'
 import { Button, Field, IconButton, inputClass } from '../components/ui'
 
-interface Draft { id: string; name: string; phone: string }
 const STEPS = ['The basics', 'Who is in', 'Payout order'] as const
 
 export default function NewCircle() {
@@ -28,7 +29,10 @@ export default function NewCircle() {
   const [frequency, setFrequency] = useState<Frequency>('weekly')
   const [startDate, setStartDate] = useState(() => toISODay(addPeriods(toISODay(new Date()), 'weekly', 1)))
   const [themeKey, setThemeKey] = useState(THEMES[0].key)
-  const [members, setMembers] = useState<Draft[]>([])
+  const [members, setMembers] = useState<PersonDraft[]>([])
+  const [turns, setTurns] = useState<TurnDraft[]>([]) // the payout order, built from the members on step 3
+  const [feeType, setFeeType] = useState<FeeType | ''>('')
+  const [feeValue, setFeeValue] = useState('')
   const [newName, setNewName] = useState('')
   const [newPhone, setNewPhone] = useState('')
   const [saving, setSaving] = useState(false)
@@ -45,10 +49,11 @@ export default function NewCircle() {
   }, [pro, navigate])
 
   const amt = Number(amount)
-  const basicsOk = name.trim().length > 0 && amt > 0 && !!startDate
+  const feeOk = !feeType || (Number(feeValue) > 0 && (feeType === 'fixed' || Number(feeValue) < 100))
+  const basicsOk = name.trim().length > 0 && amt > 0 && !!startDate && feeOk
   const membersOk = members.length >= 2
 
-  const full = members.length >= MAX_MEMBERS
+  const full = Math.max(members.length, turns.length) >= MAX_MEMBERS
 
   const addMember = () => {
     const n = newName.trim()
@@ -61,30 +66,33 @@ export default function NewCircle() {
   }
 
   const shuffle = () => {
-    const a = [...members]
+    const a = [...turns]
     for (let i = a.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [a[i], a[j]] = [a[j], a[i]]
     }
-    setMembers(a)
+    setTurns(a)
     tap()
   }
 
   const create = async () => {
     setSaving(true)
+    const held = turnsByPerson(turns)
     const id = await createCircle({
-      name, amount: amt, currency, frequency, startDate, color: themeKey,
-      members: members.map((m) => ({ name: m.name, phone: m.phone })),
+      name, amount: amt, currency, frequency, startDate, color: themeKey, ...feeToSave(feeType, feeValue),
+      members: members.filter((m) => held.has(m.id)).map((m) => ({ name: m.name, phone: m.phone, turns: held.get(m.id) })),
     })
     const c = await db.circles.get(id)
-    if (c) await scheduleRoundReminder(c, 0, members.length, members[0].name)
+    const first = turns[0]?.holders.map((h) => members.find((m) => m.id === h)?.name.split(/\s+/)[0]).join(' & ')
+    if (c && first) await scheduleRoundReminder(c, 0, turns.length, first)
     success()
     navigate(`/c/${id}`, { replace: true })
   }
 
   const back = () => (step === 0 ? goBack(navigate) : setStep(step - 1))
-  const pot = amt * members.length
-  const endDate = members.length ? addPeriods(startDate, frequency, members.length - 1) : null
+  const slots = step === 2 ? turns.length : members.length
+  const pot = amt * slots
+  const endDate = slots ? addPeriods(startDate, frequency, slots - 1) : null
 
   return (
     <div className="flex min-h-dvh flex-col" style={themeVars(theme)}>
@@ -166,6 +174,10 @@ export default function NewCircle() {
               <input type="date" className={inputClass} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
             </Field>
 
+            <FeeField
+              feeType={feeType} feeValue={feeValue} currency={currency}
+              onChange={(t, v) => { setFeeType(t); setFeeValue(v) }}
+            />
             <ThemePicker value={themeKey} onChange={setThemeKey} />
           </>
         )}
@@ -222,17 +234,24 @@ export default function NewCircle() {
         {step === 2 && (
           <>
             <div className="flex items-center justify-between gap-4">
-              <p className="text-[15px] leading-snug text-ink-soft">Drag to reorder, or draw at random.</p>
+              <p className="text-[15px] leading-snug text-ink-soft">Drag to reorder, or draw at random. Tap ⋯ for two slots or a shared slot.</p>
               <Button variant="secondary" onClick={shuffle} className="!h-11 shrink-0 !px-4 text-[15px]">
                 <Shuffle size={17} /> Draw
               </Button>
             </div>
 
-            <Reorder.Group axis="y" values={members} onReorder={setMembers} className="space-y-2">
-              {members.map((m, i) => (
-                <OrderItem key={m.id} item={m} index={i} date={formatDay(addPeriods(startDate, frequency, i))} />
-              ))}
-            </Reorder.Group>
+            <TurnList
+              people={members}
+              turns={turns}
+              onTurnsChange={setTurns}
+              dateFor={(i) => formatDay(addPeriods(startDate, frequency, i))}
+              onRemovePerson={(personId) => {
+                const rest = members.filter((m) => m.id !== personId)
+                setMembers(rest)
+                setTurns((list) => syncTurns(list, rest))
+              }}
+              maxTurns={MAX_MEMBERS}
+            />
 
             {endDate && (
               <dl className="grid grid-cols-3 gap-2 rounded-[20px] bg-(--t-soft) p-4 text-ink">
@@ -247,7 +266,7 @@ export default function NewCircle() {
 
       <div className="pb-safe fixed inset-x-0 bottom-0 mx-auto max-w-md bg-gradient-to-t from-page via-page to-page/0 px-5 pt-6">
         {step < 2 ? (
-          <Button className="w-full" disabled={step === 0 ? !basicsOk : !membersOk} onClick={() => setStep(step + 1)}>
+          <Button className="w-full" disabled={step === 0 ? !basicsOk : !membersOk} onClick={() => { if (step === 1) setTurns((list) => syncTurns(list, members)); setStep(step + 1) }}>
             {step === 1 && !membersOk ? 'Add at least 2 members' : 'Continue'}
           </Button>
         ) : (
@@ -255,34 +274,6 @@ export default function NewCircle() {
         )}
       </div>
     </div>
-  )
-}
-
-function OrderItem({ item, index, date }: { item: Draft; index: number; date: string }) {
-  const controls = useDragControls()
-  return (
-    <Reorder.Item
-      value={item}
-      dragListener={false}
-      dragControls={controls}
-      className="flex h-16 items-center gap-3 rounded-2xl bg-surface pl-4 pr-1"
-      whileDrag={{ scale: 1.02, boxShadow: '0 12px 30px -12px rgba(27,21,48,.35)' }}
-    >
-      <span className={`tnum grid size-8 shrink-0 place-items-center rounded-full text-[14px] font-bold ${index === 0 ? 'bg-(--t) text-(--t-on)' : 'bg-page text-ink-soft'}`}>
-        {index + 1}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[16px] font-semibold">{item.name}</div>
-        <div className="text-[13px] text-ink-faint">Collects {date}</div>
-      </div>
-      <button
-        aria-label={`Drag ${item.name}`}
-        onPointerDown={(e) => controls.start(e)}
-        className="grid size-11 touch-none place-items-center text-ink-faint"
-      >
-        <GripVertical size={20} />
-      </button>
-    </Reorder.Item>
   )
 }
 

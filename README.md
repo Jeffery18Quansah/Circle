@@ -67,7 +67,8 @@ The phone's own database stays what the screens read, so the app works offline (
 
 To switch it on:
 
-1. In Supabase, create a project. Open **SQL Editor** and run each file in `supabase/migrations/`, in order (`0001`, then `0002`).
+1. In Supabase, create a project. Open **SQL Editor** and run each file in `supabase/migrations/`, in order (`0001`, `0002`, `0003`, `0004`).
+   An existing project needs `0004_flexible_payments.sql` before people get an app version with flexible payments.
 2. **Authentication > Sign In / Providers > Email**: keep Email on. Sign-in uses a code, not a link.
 3. **Authentication > Emails > Templates**: in both **Magic Link** and **Confirm signup**, add the code to the
    message, e.g. `<p>Your Circle code: <strong>{{ .Token }}</strong></p>`.

@@ -1,6 +1,6 @@
 // The data behind the member page: one call to the database function get_shared_circle
 // (supabase/migrations/0003_member_links.sql). No sign-in; the link's token is the only key.
-import type { Frequency, Member } from '../lib/db'
+import type { FeeType, Frequency, Member } from '../lib/db'
 
 export interface SharedCircle {
   circle: {
@@ -12,10 +12,12 @@ export interface SharedCircle {
     color: string
     currentRound: number
     status: 'active' | 'complete'
+    feeType?: FeeType
+    feeValue?: number
   }
   members: Member[]                                   // everyone, including people who left
-  payments: { round: number; memberId: string; paidAt: number; amount?: number }[]
-  payouts: { round: number; memberId: string; amount: number; paidAt: number }[]
+  payments: { round: number; memberId: string; paidAt: number; amount?: number; fine?: number }[]
+  payouts: { round: number; memberId: string; amount: number; fee?: number; paidAt: number }[]
   events: { at: number; text: string }[]              // newest first, without proof lines
   updatedAt: number | null                            // when the organizer's phone last sent a change
 }
@@ -47,10 +49,12 @@ export async function getSharedCircleService(token: string): Promise<SharedCircl
 // ---------- the reply as it arrives (empty fields are null) ----------
 
 interface RawSharedCircle {
-  circle: SharedCircle['circle']
-  members: { id: string; name: string; position: number; joinedRound: number | null; leftRound: number | null }[]
-  payments: { round: number; memberId: string; paidAt: number; amount: number | null }[]
-  payouts: SharedCircle['payouts']
+  circle: Omit<SharedCircle['circle'], 'feeType' | 'feeValue'> & { feeType?: FeeType | null; feeValue?: number | null }
+  members: {
+    id: string; name: string; position: number; turns?: number[] | null; joinedRound: number | null; leftRound: number | null
+  }[]
+  payments: { round: number; memberId: string; paidAt: number; amount: number | null; fine?: number | null }[]
+  payouts: { round: number; memberId: string; amount: number; fee?: number | null; paidAt: number }[]
   events: SharedCircle['events']
   updatedAt: string | null
 }
@@ -58,17 +62,19 @@ interface RawSharedCircle {
 /** Turns nulls into missing fields, as the app's own data has them (e.g. "hasn't left" is no leftRound). */
 function normalize(raw: RawSharedCircle): SharedCircle {
   return {
-    circle: raw.circle,
+    // Older servers (before migration 0004) don't send the new fields at all.
+    circle: { ...raw.circle, feeType: raw.circle.feeType ?? undefined, feeValue: raw.circle.feeValue ?? undefined },
     members: raw.members.map((m) => ({
       id: m.id,
       circleId: '',
       name: m.name,
       position: m.position,
+      turns: m.turns ?? undefined,
       joinedRound: m.joinedRound ?? undefined,
       leftRound: m.leftRound ?? undefined,
     })),
-    payments: raw.payments.map((p) => ({ ...p, amount: p.amount ?? undefined })),
-    payouts: raw.payouts,
+    payments: raw.payments.map((p) => ({ ...p, amount: p.amount ?? undefined, fine: p.fine ?? undefined })),
+    payouts: raw.payouts.map((p) => ({ ...p, fee: p.fee ?? undefined })),
     events: raw.events,
     updatedAt: raw.updatedAt ? Date.parse(raw.updatedAt) : null,
   }

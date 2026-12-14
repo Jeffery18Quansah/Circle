@@ -221,7 +221,8 @@ export async function setFine(c: Circle, round: number, member: Member, amount: 
     if (!next.fine && !next.amount && !next.reference && !next.hasPhoto && row?.amount !== undefined) await db.payments.delete(id)
     else await db.payments.put(next)
     await log(c.id, 'edited', fine
-      ? `Fine of ${formatMoney(fine, c.currency)} for ${member.name}, round ${round + 1}${fineNote ? `: ${fineNote}` : ''}`
+      // The reason stays on the payment only: the history is visible on the member page.
+      ? `Fine of ${formatMoney(fine, c.currency)} for ${member.name}, round ${round + 1}`
       : `Fine removed for ${member.name}, round ${round + 1}`)
   })
 }
