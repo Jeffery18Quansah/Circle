@@ -24,8 +24,11 @@ export default defineConfig({
     react(),
     tailwindcss(),
     memberLinksInDev(),
-    // Makes the organizer app installable and lets it open without a connection.
+    // Makes the organizer app installable, lets it open offline, and receives Web Push notifications.
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'prompt', // ask before switching version, see components/UpdateBanner.tsx
       injectRegister: false,
       manifest: {
@@ -47,12 +50,9 @@ export default defineConfig({
           { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
-      workbox: {
-        globPatterns: ['index.html', 'assets/*.{js,css,woff2}', 'circle-app-icon.svg'],
+      injectManifest: {
+        globPatterns: ['index.html', 'assets/*.{js,css,woff2}', 'circle-app-icon.svg', 'icon-192.png'],
         globIgnores: ['assets/view-*'], // the member page always needs a connection
-        navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/v\//, /^\/view\.html/],
-        cleanupOutdatedCaches: true,
       },
     }),
   ],

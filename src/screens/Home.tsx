@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useNavigate } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 import {
-  createSampleCircle, daysUntil, dueDate, firstName, formatMoney, loadAllSnapshots, relativeDue, ringBeads, turnName,
+  daysUntil, dueDate, firstName, formatMoney, loadAllSnapshots, relativeDue, ringBeads, turnName,
   type Snapshot,
 } from '../lib/circle'
 import { FREE_CIRCLE_LIMIT, countsTowardLimit, usePro } from '../lib/pro'
@@ -11,7 +11,6 @@ import { BRAND, getTheme, themeVars } from '../lib/theme'
 import { Ring } from '../components/Ring'
 import { Gathering, PatternBand, PatternFill } from '../components/Art'
 import { ChaseList } from '../components/ChaseList'
-import { InstallCard } from '../components/InstallCard'
 import { Button, Logo } from '../components/ui'
 
 export default function Home() {
@@ -62,7 +61,6 @@ export default function Home() {
               <CircleRow key={r.circle.id} {...r} toConfirm={reports.filter((p) => p.circleId === r.circle.id).length} />
             ))}
           </ul>
-          <InstallCard />
 
           {done.length > 0 && (
             <>
@@ -151,9 +149,18 @@ function Empty({ onCreate }: { onCreate: () => void }) {
       </p>
       <div className="mt-8 flex flex-col gap-3">
         <Button onClick={onCreate}><Plus size={20} strokeWidth={2.5} /> Create a circle</Button>
-        <Button variant="secondary" onClick={async () => navigate(`/c/${await createSampleCircle()}`)}>
-          Try a sample circle
-        </Button>
+        {import.meta.env.DEV && (
+          <Button
+            variant="secondary"
+            onClick={async () => {
+              // Loaded on demand so the demo data never ships in production builds.
+              const { createSampleCircle } = await import('../lib/sample')
+              navigate(`/c/${await createSampleCircle()}`)
+            }}
+          >
+            Try a sample circle
+          </Button>
+        )}
         <Link to="/backup" className="py-2 text-center text-[15px] font-semibold text-ink-soft">
           Restore from a backup
         </Link>

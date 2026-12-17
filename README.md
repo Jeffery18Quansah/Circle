@@ -53,7 +53,7 @@ The phone's own database stays what the screens read, so the app works offline (
 
 To switch it on:
 
-1. In Supabase, create a project. Open **SQL Editor** and run each file in `supabase/migrations/`, in order (`0001` to `0007`).
+1. In Supabase, create a project. Open **SQL Editor** and run each file in `supabase/migrations/`, in order (`0001` to `0009`).
    An existing project needs any files it hasn't run yet **before** the new app version goes live, or syncing fails.
 2. **Authentication > Sign In / Providers > Email**: keep Email on. Sign-in uses a code, not a link.
 3. **Authentication > Emails > Templates**: in both **Magic Link** and **Confirm signup**, add the code to the
@@ -148,3 +148,28 @@ To try it without waiting for the morning, run the `select net.http_post(...)` p
 
 - Stop every text at once: `update public.sms_settings set enabled = false;`
 - Change the limit: `update public.sms_settings set monthly_limit = 200;`
+
+## Background push notifications (Web Push)
+
+Signed-in organizers can opt in under **Settings > Notifications** to receive background alerts for collection reminders (day before, day of, overdue), member "I've paid" reports, and payout-ready rounds — even when the app is closed. On iPhone, Circle must be added to the home screen first.
+
+1. Run migrations `0008` and `0009` in Supabase SQL Editor. `0009` adds the daily 08:00 UTC job and the instant
+   "I've paid" trigger, so there's no Database Webhook to set up (adding one as well would send every alert twice).
+2. Generate a VAPID key pair once:
+   ```bash
+   npx web-push generate-vapid-keys
+   ```
+3. Add the **public** key to `.env.local` and Vercel Environment Variables as `VITE_VAPID_PUBLIC_KEY`.
+4. Add secrets in Supabase under **Edge Functions > Secrets**:
+   - `VAPID_PUBLIC_KEY`
+   - `VAPID_PRIVATE_KEY`
+   - `VAPID_SUBJECT` (optional, e.g. `mailto:you@yourdomain.com`)
+5. Deploy the Edge Functions: `npx supabase functions deploy`.
+6. Tell the database where the functions live. Until this is set, the job and trigger do nothing:
+   ```sql
+   update public.push_runner set functions_url = 'https://YOUR_PROJECT_REF.supabase.co/functions/v1';
+   ```
+
+A phone is linked to one account at a time: signing out unlinks it, and signing in elsewhere takes it over.
+Reminders use each organizer's own time zone for "due today"; the job runs at 08:00 UTC (08:00 in Ghana).
+Changing the VAPID keys disconnects every device, and organizers have to turn notifications on again.

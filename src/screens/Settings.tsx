@@ -1,13 +1,14 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, CloudUpload, DatabaseBackup, Download, Sparkles } from 'lucide-react'
+import { Bell, ChevronRight, CloudUpload, DatabaseBackup, Download, Sparkles } from 'lucide-react'
 import { lastBackupAt } from '../lib/backup'
 import { useProUntil } from '../lib/pro'
 import { install, useInstallWay } from '../lib/install'
 import { supabase, useAccount } from '../lib/cloud'
+import { pushConfigured } from '../lib/push'
 import { BRAND } from '../lib/theme'
 import { PatternBand } from '../components/Art'
-import { IPhoneSteps } from '../components/InstallCard'
+import { AndroidSteps, IPhoneSteps } from '../components/InstallPrompt'
 import { Logo, PageTitle } from '../components/ui'
 
 const formatDate = (time: number) =>
@@ -49,7 +50,7 @@ export default function Settings() {
                 </Row>
               </button>
             ) : (
-              <Row icon={<Download size={20} />} title="Install Circle" detail={<IPhoneSteps />}>{null}</Row>
+              <Row icon={<Download size={20} />} title="Install Circle" detail={installWay === 'iphone' ? <IPhoneSteps /> : <AndroidSteps />}>{null}</Row>
             )}
           </li>
         )}
@@ -60,6 +61,19 @@ export default function Settings() {
                 icon={<CloudUpload size={20} />}
                 title="Account"
                 detail={account ? account.email ?? 'Signed in' : 'Sign in to save circles online'}
+              >
+                <ChevronRight size={20} className="text-ink-faint" aria-hidden />
+              </Row>
+            </Link>
+          </li>
+        )}
+        {pushConfigured && (
+          <li className="border-b-2 border-page">
+            <Link to="/notifications" className="block active:bg-line">
+              <Row
+                icon={<Bell size={20} />}
+                title="Notifications"
+                detail="Reminders, payment reports, and payouts"
               >
                 <ChevronRight size={20} className="text-ink-faint" aria-hidden />
               </Row>

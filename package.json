@@ -6,7 +6,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "build:functions": "rolldown src/lib/sms.ts --format esm --file supabase/functions/_shared/sms.js"
+    "build:functions": "rolldown src/lib/sms.ts --format esm --file supabase/functions/_shared/sms.js && rolldown src/lib/push-plan.ts --format esm --file supabase/functions/_shared/push-plan.js"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.2",
