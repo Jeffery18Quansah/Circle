@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
+import { select } from '../lib/device'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { CircleDot, HandCoins, Settings, type LucideIcon } from 'lucide-react'
 import { loadAllSnapshots } from '../lib/circle'
@@ -28,6 +29,7 @@ export function TabLayout() {
               <NavLink
                 to={to}
                 end
+                onClick={select}
                 className={({ isActive }) =>
                   `flex h-full flex-col items-center justify-center gap-1 text-[12px] font-semibold transition-colors ${
                     isActive ? 'text-(--t-text)' : 'text-ink-faint'

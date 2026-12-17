@@ -90,18 +90,19 @@ async function ensureLink(circleId: string) {
 
 /**
  * The link to put in this circle's messages, made the first time it's needed.
+ * Pass null for a circle that isn't loaded yet, or one whose messages don't carry a link.
  * Null when the organizer turned it off or the app has no accounts; undefined signed out, or when it isn't ready yet.
  */
-export function useMemberLink(circleId: string) {
+export function useMemberLink(circleId: string | null) {
   const userId = useAccount()?.id
   useEffect(() => {
-    if (!userId || !supabase) return
+    if (!userId || !supabase || !circleId) return
     switchTo(userId)
     ensureLink(circleId).catch(() => { /* offline: the saved link stands */ })
   }, [userId, circleId])
   return useSyncExternalStore(
     (cb) => { listeners.add(cb); return () => listeners.delete(cb) },
-    () => (!supabase ? null : userId && owner === userId ? links[circleId] : undefined),
+    () => (!supabase || !circleId ? null : userId && owner === userId ? links[circleId] : undefined),
   )
 }
 

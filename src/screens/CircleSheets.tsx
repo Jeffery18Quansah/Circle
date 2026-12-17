@@ -11,7 +11,7 @@ import {
 } from '../lib/circle'
 import { LANGUAGES, WORDS } from '../lib/messages'
 import { compressImage } from '../lib/photo'
-import { shareText } from '../lib/device'
+import { shareText, success, warn } from '../lib/device'
 import { CalabashShape, Coin } from '../components/Art'
 import { Button, Field, IconButton, Sheet, inputClass } from '../components/ui'
 
@@ -406,7 +406,7 @@ function MemberLinkBody({
 
   const copy = (link: string) => {
     navigator.clipboard?.writeText(link)
-      .then(() => setCopied(true))
+      .then(() => { success(); setCopied(true) })
       .catch(() => setMessage("Couldn't copy. Press and hold the link to copy it."))
   }
 
@@ -589,8 +589,8 @@ function PaymentForm({
     setBusy(true)
     setMessage('')
     action()
-      .then(() => { onSaved(done); onDone() })
-      .catch((e: Error) => setMessage(e.message))
+      .then(() => { success(); onSaved(done); onDone() })
+      .catch((e: Error) => { warn(); setMessage(e.message) })
       .finally(() => setBusy(false))
   }
 

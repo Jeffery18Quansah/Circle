@@ -120,7 +120,8 @@ function CircleRow({ snapshot, onNote, toConfirm = 0, peek }: CircleRowProps) {
   const { circle, members, paidIds, unpaid, owed, ledger } = snapshot
   const [reminding, setReminding] = useState(false)
   const account = useAccount()
-  const memberLink = useMemberLink(circle.id)
+  // A finished circle's statement goes out without the link, so don't make one for it.
+  const memberLink = useMemberLink(circle.status === 'complete' ? null : circle.id)
   const shareToGroup = (text: string) => {
     shareText(withMemberLink(text, memberLink))
     const note = missingLinkNote(memberLink, account !== null)

@@ -9,7 +9,7 @@ import {
 import { useAccount } from '../lib/cloud'
 import { BRAND } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import { saveTextFile, success } from '../lib/device'
+import { saveTextFile, success, warn } from '../lib/device'
 import { PatternBand } from '../components/Art'
 import { Button, IconButton, PageTitle, Sheet, Toast, useToast } from '../components/ui'
 
@@ -42,7 +42,7 @@ export default function BackupScreen() {
         success()
         toast.show('Backup saved')
       })
-      .catch(() => setError("Couldn't save the backup. Try again."))
+      .catch(() => { warn(); setError("Couldn't save the backup. Try again.") })
       .finally(() => setSaving(false))
   }
 
@@ -51,7 +51,7 @@ export default function BackupScreen() {
     file
       .text()
       .then((text) => setPending(parseBackup(text)))
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Couldn't read that file."))
+      .catch((e: unknown) => { warn(); setError(e instanceof Error ? e.message : "Couldn't read that file.") })
   }
 
   const restore = () => {

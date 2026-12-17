@@ -21,7 +21,7 @@ import { memberLinksAvailable, missingLinkNote, useMemberLink, withMemberLink } 
 import { useAccount } from '../lib/cloud'
 import { getTheme, themeVars } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import { saveTextFile, shareText, success, tap } from '../lib/device'
+import { saveTextFile, shareText, success, tap, warn } from '../lib/device'
 import { Ring } from '../components/Ring'
 import { Calabash, PatternBand } from '../components/Art'
 import { RemindButton, RemindSheet } from '../components/RemindButton'
@@ -57,7 +57,6 @@ export default function CircleDetail() {
   const toast = useToast()
   const pro = usePro()
   const account = useAccount()
-  const memberLink = useMemberLink(id)
   const smsAvailable = useSmsAvailable()
   const allReports = useReports()
   const swipeHint = useSwipeHint()
@@ -66,6 +65,8 @@ export default function CircleDetail() {
     const circle = await db.circles.get(id)
     return circle ? loadSnapshot(circle) : null
   }, [id])
+  // Only for a circle that's here: never make a link for a deleted one.
+  const memberLink = useMemberLink(snapshot ? id : null)
 
   if (snapshot === undefined) return null
   if (snapshot === null) {
@@ -603,6 +604,7 @@ export default function CircleDetail() {
           <Button
             variant="danger"
             onClick={async () => {
+              warn()
               await deleteCircle(circle.id)
               navigate('/', { replace: true })
             }}

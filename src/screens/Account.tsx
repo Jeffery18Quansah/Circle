@@ -5,7 +5,7 @@ import { sendCode, signOut, supabase, useAccount, verifyCode } from '../lib/clou
 import { requestSync, useSyncState, type SyncState } from '../lib/sync'
 import { BRAND } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import { success } from '../lib/device'
+import { success, warn } from '../lib/device'
 import { PatternBand } from '../components/Art'
 import { Button, Field, IconButton, PageTitle, Sheet, inputClass } from '../components/ui'
 
@@ -62,7 +62,7 @@ function SignIn() {
     setError(null)
     sendCode(email)
       .then(() => { setCodeSent(true); setCode('') })
-      .catch((e: Error) => setError(e.message))
+      .catch((e: Error) => { warn(); setError(e.message) })
       .finally(() => setBusy(false))
   }
 
@@ -76,7 +76,7 @@ function SignIn() {
         if (params.get('next') === 'pro') navigate('/pro', { replace: true }) // they came from the Pro screen
         else if (params.get('next') === 'notifications') navigate('/notifications', { replace: true })
       })
-      .catch((e: Error) => setError(e.message))
+      .catch((e: Error) => { warn(); setError(e.message) })
       .finally(() => setBusy(false))
   }
 

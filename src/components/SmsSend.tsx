@@ -6,7 +6,7 @@ import { useAccount } from '../lib/cloud'
 import { usePro } from '../lib/pro'
 import { NAME_MAX, saveMyName, useMyName } from '../lib/profile'
 import { sendSmsReminders, type SmsOutcome } from '../lib/sms-remind'
-import { success } from '../lib/device'
+import { success, warn } from '../lib/device'
 import { Button, Field, inputClass } from './ui'
 
 /** Finishes a sentence that starts with the person's name. */
@@ -70,8 +70,10 @@ export function SmsSend({ snapshot: s, memberIds, label, organizer, onOrganizer 
       const outcome = await sendSmsReminders(s.circle.id, memberIds, organizer.trim())
       if (!savedName) saveMyName(organizer)
       if (Object.values(outcome).includes('sent')) success()
+      else warn()
       setResults(outcome)
     } catch (e) {
+      warn()
       setError(e instanceof Error ? e.message : "Couldn't send SMS. Try again in a moment.")
     } finally {
       setBusy(false)

@@ -122,7 +122,7 @@ Organizers with Pro can have Circle text people who still owe: once the day befo
 once if they're late. Members with a waiting "I've paid" report aren't texted. Only Ghana mobile numbers get texts, each organizer has a
 monthly limit, and the same reminder never goes out twice. Members' numbers are sent to Africa's Talking to do this.
 
-1. Run migrations `0007` and `0010`, then deploy the functions: `npx supabase functions deploy`.
+1. Run migrations `0007`, `0010` and `0011`, then deploy the functions: `npx supabase functions deploy`.
 2. In Supabase, under **Edge Functions > Secrets**, add:
 
    | Name | Testing | Live |
