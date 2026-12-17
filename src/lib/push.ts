@@ -149,6 +149,22 @@ export async function savePushPreferences(prefs: Partial<PushPrefs>) {
  * Call once at startup. Keeps this phone's subscription linked to whoever is signed in,
  * and unlinks it before signing out so the next person doesn't get the previous organizer's alerts.
  */
+export type PushTestResult = 'sent' | 'not_registered' | 'expired' | 'keys_mismatch' | 'keys_missing' | 'failed'
+
+/** Sends a notification to this phone now. `scheduled`: whether the server's daily job is set up. */
+export async function sendTestPush(): Promise<{ result: PushTestResult; scheduled: boolean }> {
+  if (!supabase) throw new Error('Accounts are not set up in this version.')
+  const sub = await currentSubscription()
+  if (!sub) return { result: 'not_registered', scheduled: true }
+  const { data, error } = await supabase.functions.invoke<{ result: PushTestResult; scheduled: boolean }>('push-test', {
+    body: { endpoint: sub.endpoint },
+  })
+  if (data?.result) return data
+  const status = (error?.context as Response | undefined)?.status
+  if (status === 404) throw new Error("The test isn't set up on the server yet. Deploy the functions, then try again.")
+  throw new Error("Couldn't reach Circle. Check your connection and try again.")
+}
+
 export function startPush() {
   if (!pushConfigured || !pushSupported || !supabase) return
   onBeforeSignOut(forgetThisDevice)

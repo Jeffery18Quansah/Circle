@@ -4,11 +4,11 @@ import { ArrowLeft, Bell, BellOff, LoaderCircle, Smartphone, TriangleAlert } fro
 import { useAccount } from '../lib/cloud'
 import {
   DEFAULT_PUSH_PREFS, disablePush, enablePush, loadPushState, needsHomeScreenForPush,
-  pushConfigured, pushSupported, savePushPreferences, type PushPrefs, type PushState,
+  pushConfigured, pushSupported, savePushPreferences, sendTestPush, type PushPrefs, type PushState, type PushTestResult,
 } from '../lib/push'
 import { BRAND } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import { success, tap } from '../lib/device'
+import { success, tap, warn } from '../lib/device'
 import { PatternBand } from '../components/Art'
 import { IPhoneSteps } from '../components/InstallPrompt'
 import { Button, IconButton, PageTitle } from '../components/ui'
@@ -19,6 +19,25 @@ export default function Notifications() {
   const [state, setState] = useState<PushState | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [testing, setTesting] = useState(false)
+  const [testNote, setTestNote] = useState<{ ok: boolean; text: string } | null>(null)
+
+  const sendTest = async () => {
+    setTesting(true)
+    setTestNote(null)
+    try {
+      const { result, scheduled } = await sendTestPush()
+      const ok = result === 'sent'
+      if (ok) success()
+      else warn()
+      setTestNote({ ok, text: TEST_RESULT[result] + (ok && !scheduled ? ' ' + NOT_SCHEDULED : '') })
+    } catch (e) {
+      warn()
+      setTestNote({ ok: false, text: e instanceof Error ? e.message : TEST_RESULT.failed })
+    } finally {
+      setTesting(false)
+    }
+  }
 
   useEffect(() => {
     loadPushState().then(setState).catch(() => setState({ permission: 'default', subscribed: false, prefs: DEFAULT_PUSH_PREFS }))
@@ -165,6 +184,21 @@ export default function Notifications() {
               </section>
             )}
 
+            {state.subscribed && (
+              <section className="rounded-[24px] bg-surface p-5">
+                <p className="text-[15px] leading-relaxed text-ink-soft">
+                  Reminders and payout alerts come once a day, around 8 in the morning. “I’ve paid” reports come straight away.
+                </p>
+                <Button variant="secondary" className="mt-4 w-full" disabled={testing} onClick={sendTest}>
+                  {testing && <LoaderCircle size={18} className="animate-spin" />}
+                  Send a test notification
+                </Button>
+                {testNote && (
+                  <p role="status" className={`mt-3 text-[15px] font-medium ${testNote.ok ? 'text-ink' : 'text-late'}`}>{testNote.text}</p>
+                )}
+              </section>
+            )}
+
             {error && (
               <p className="rounded-2xl bg-surface px-4 py-3 text-[14px] font-medium text-late">{error}</p>
             )}
@@ -174,6 +208,17 @@ export default function Notifications() {
     </div>
   )
 }
+
+const RESUBSCRIBE = 'Tap “Turn off on this device”, then turn notifications on again.'
+const TEST_RESULT: Record<PushTestResult, string> = {
+  sent: 'Sent. It should show up in a few seconds. If it doesn’t, allow notifications for Circle in your phone’s settings.',
+  not_registered: 'This phone isn’t linked to your account. ' + RESUBSCRIBE,
+  expired: 'This phone’s link has expired. ' + RESUBSCRIBE,
+  keys_mismatch: 'This phone was set up with old notification keys. ' + RESUBSCRIBE,
+  keys_missing: 'Notifications aren’t set up on the server yet.',
+  failed: 'Couldn’t send it. Try again in a moment.',
+}
+const NOT_SCHEDULED = 'But daily reminders and “I’ve paid” alerts aren’t switched on on the server yet.'
 
 function ToggleRow({ title, detail, checked, onChange, last = false }: {
   title: string
