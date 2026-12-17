@@ -264,7 +264,19 @@ function CirclePage({ data, token, onReported }: CirclePageProps) {
         )}
       </Section>
 
-      <p className="mt-10 px-5 text-center text-[14px] text-ink-soft">
+      <details className="group mx-5 mt-10 overflow-hidden rounded-[22px] bg-surface">
+        <summary className="flex min-h-14 cursor-pointer list-none items-center px-4 text-[16px] font-semibold active:bg-line [&::-webkit-details-marker]:hidden">
+          <span className="flex-1">What is this?</span>
+          <span aria-hidden className="text-ink-faint transition group-open:rotate-180">⌄</span>
+        </summary>
+        <div className="space-y-2 px-4 pb-4 text-[15px] leading-relaxed text-ink-soft">
+          <p>This is your susu’s record, kept by your organizer with Circle. Each round everyone pays in, and one person collects the whole pot, in the order shown above.</p>
+          <p>Here you can see who has paid this round, whose turn it is to collect, and every change your organizer makes. Only your organizer can change it.</p>
+          <p>Paid already? Tap your name and tell your organizer. They’ll confirm it, and it will show here.</p>
+        </div>
+      </details>
+
+      <p className="mt-6 px-5 text-center text-[14px] text-ink-soft">
         Kept by your organizer with Circle
         {data.updatedAt && <><br />Updated {ago(data.updatedAt)}</>}
       </p>
