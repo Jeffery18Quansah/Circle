@@ -134,7 +134,8 @@ export async function disablePush(): Promise<PushState> {
   return loadPushState()
 }
 
-export async function savePushPreferences(prefs: PushPrefs) {
+/** Saves only the settings given, leaving the others as they are. */
+export async function savePushPreferences(prefs: Partial<PushPrefs>) {
   const owner_id = await currentUserId()
   if (!supabase || !owner_id) throw new Error('Sign in under Account first.')
   const { error } = await supabase.from('push_preferences').upsert(

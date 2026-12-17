@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useNavigate } from 'react-router-dom'
-import { Plus } from 'lucide-react'
+import { BellRing, FileText, Plus, Share2 } from 'lucide-react'
 import {
-  daysUntil, dueDate, firstName, formatMoney, loadAllSnapshots, relativeDue, ringBeads, turnName,
+  daysUntil, dueDate, finalStatementText, firstName, formatMoney, loadAllSnapshots, relativeDue, reminderText, ringBeads,
+  roundSummaryText, turnName,
   type Snapshot,
 } from '../lib/circle'
 import { FREE_CIRCLE_LIMIT, countsTowardLimit, usePro } from '../lib/pro'
@@ -11,13 +13,24 @@ import { BRAND, getTheme, themeVars } from '../lib/theme'
 import { Ring } from '../components/Ring'
 import { Gathering, PatternBand, PatternFill } from '../components/Art'
 import { ChaseList } from '../components/ChaseList'
-import { Button, Logo } from '../components/ui'
+import { RemindSheet } from '../components/RemindButton'
+import { SwipeHint, SwipeRow, useSwipeHint, type SwipeAction } from '../components/SwipeRow'
+import { shareText } from '../lib/device'
+import { useAccount } from '../lib/cloud'
+import { missingLinkNote, useMemberLink, withMemberLink } from '../lib/share-links'
+import { useMyName } from '../lib/profile'
+import { NameSheet } from '../components/NameSheet'
+import { Button, Logo, Toast, useToast } from '../components/ui'
 
 export default function Home() {
   const navigate = useNavigate()
   const pro = usePro()
   const rows = useLiveQuery(loadAllSnapshots)
   const reports = useReports()
+  const swipeHint = useSwipeHint()
+  const name = useMyName()
+  const toast = useToast()
+  const [naming, setNaming] = useState(false)
 
   const ownCount = rows?.filter((r) => countsTowardLimit(r.circle)).length ?? 0
   const startNew = () => navigate(!pro && ownCount >= FREE_CIRCLE_LIMIT ? '/pro?from=new' : '/new')
@@ -44,21 +57,30 @@ export default function Home() {
             <Gathering theme={BRAND} className="mx-auto mt-4 w-full max-w-[360px]" />
           ) : (
             <>
-              <h1 className="mt-7 font-display text-[36px] font-bold leading-[1.05] tracking-tight">Your circles</h1>
+              <h1 className="mt-7 font-display text-[36px] font-bold leading-[1.05] tracking-tight break-words">{name ? `Hi ${firstName(name)}` : 'Your circles'}</h1>
               <p className="mt-2 text-[16px] opacity-85">{summaryLine(rows)}</p>
+              {!name && (
+                <button onClick={() => setNaming(true)} className="mt-1 h-10 text-[15px] font-semibold underline underline-offset-4">
+                  What should we call you?
+                </button>
+              )}
             </>
           )}
         </div>
       </PatternBand>
+
+      <Toast {...toast.props} offset={136} />
+      <NameSheet open={naming} onClose={() => setNaming(false)} />
 
       {empty ? (
         <Empty onCreate={startNew} />
       ) : (
         <div className="px-5 pt-8">
           <ChaseList rows={rows} />
+          <SwipeHint what="a circle" className="mb-2" />
           <ul className="space-y-3">
-            {active.map((r) => (
-              <CircleRow key={r.circle.id} {...r} toConfirm={reports.filter((p) => p.circleId === r.circle.id).length} />
+            {active.map((r, i) => (
+              <CircleRow key={r.circle.id} snapshot={r} onNote={toast.show} peek={swipeHint && i === 0} toConfirm={reports.filter((p) => p.circleId === r.circle.id).length} />
             ))}
           </ul>
 
@@ -66,7 +88,7 @@ export default function Home() {
             <>
               <h2 className="mt-10 font-display text-[20px] font-semibold">Finished</h2>
               <ul className="mt-3 space-y-3">
-                {done.map((r) => <CircleRow key={r.circle.id} {...r} />)}
+                {done.map((r) => <CircleRow key={r.circle.id} snapshot={r} onNote={toast.show} />)}
               </ul>
             </>
           )}
@@ -92,7 +114,18 @@ function summaryLine(rows: Snapshot[]) {
   return soon ? `${unpaid} · ${soon} ${soon === 1 ? 'collection' : 'collections'} this week` : unpaid
 }
 
-function CircleRow({ circle, members, paidIds, owed, ledger, toConfirm = 0 }: Snapshot & { toConfirm?: number }) {
+interface CircleRowProps { snapshot: Snapshot; onNote: (message: string) => void; toConfirm?: number; peek?: boolean }
+
+function CircleRow({ snapshot, onNote, toConfirm = 0, peek }: CircleRowProps) {
+  const { circle, members, paidIds, unpaid, owed, ledger } = snapshot
+  const [reminding, setReminding] = useState(false)
+  const account = useAccount()
+  const memberLink = useMemberLink(circle.id)
+  const shareToGroup = (text: string) => {
+    shareText(withMemberLink(text, memberLink))
+    const note = missingLinkNote(memberLink, account !== null)
+    if (note) onNote(note)
+  }
   const theme = getTheme(circle.color)
   const complete = circle.status === 'complete'
   const turn = ledger.turns[circle.currentRound]
@@ -100,41 +133,57 @@ function CircleRow({ circle, members, paidIds, owed, ledger, toConfirm = 0 }: Sn
   const due = dueDate(circle, circle.currentRound)
   const late = !complete && daysUntil(due) < 0 && paidIds.size < members.length
   const share = complete ? 1 : paidIds.size / Math.max(members.length, 1)
+  const actions: SwipeAction[] = [
+    complete
+      ? { label: 'Statement', icon: FileText, onClick: () => { shareText(finalStatementText(snapshot)) } }
+      : { label: 'Share', icon: Share2, onClick: () => shareToGroup(roundSummaryText(snapshot)) },
+    ...(unpaid.length + owed.length > 0 ? [{ label: 'Remind', icon: BellRing, onClick: () => setReminding(true), main: true }] : []),
+  ]
   return (
-    <li style={themeVars(theme)}>
-      <Link to={`/c/${circle.id}`} className="flex items-center gap-4 rounded-[24px] bg-surface p-2.5 pr-4 transition active:scale-[.99]">
-        <div className="relative isolate grid size-[84px] shrink-0 place-items-center overflow-hidden rounded-[18px] bg-(--t)">
-          <PatternFill theme={theme} fade={false} scale={0.7} />
-          <Ring members={ring.beads} paidIds={ring.paid} recipientPosition={circle.currentRound} theme={theme} size={68} labels={false} complete={complete} />
-        </div>
-        <div className="min-w-0 flex-1 py-1">
-          <div className="flex items-baseline gap-2">
-            <h3 className="truncate font-display text-[18px] font-semibold leading-tight">{circle.name}</h3>
-            {circle.sample && <span className="shrink-0 text-[12px] font-medium text-ink-faint">Sample</span>}
+    <li style={themeVars(theme)} className="overflow-hidden rounded-[24px]">
+      <SwipeRow name={circle.name} actions={actions} peek={peek} className="bg-surface">
+        <Link
+          to={`/c/${circle.id}`}
+          draggable={false}
+          className="flex items-center gap-4 p-2.5 pr-4 transition focus-visible:!-outline-offset-4 active:bg-line"
+        >
+          <div className="relative isolate grid size-[84px] shrink-0 place-items-center overflow-hidden rounded-[18px] bg-(--t)">
+            <PatternFill theme={theme} fade={false} scale={0.7} />
+            <Ring members={ring.beads} paidIds={ring.paid} recipientPosition={circle.currentRound} theme={theme} size={68} labels={false} complete={complete} />
           </div>
-          <p className="mt-1 truncate text-[15px] text-ink-soft">
-            {complete ? (
-              'Complete'
-            ) : (
-              <>
-                {turnName(turn, firstName)}{' '}
-                <span className="tnum font-semibold text-ink">{formatMoney(ledger.pot, circle.currency)}</span>{' '}
-                <span className={late ? 'font-semibold text-late' : ''}>{relativeDue(due)}</span>
-              </>
-            )}
-          </p>
-          <div className="mt-2.5 flex items-center gap-2.5">
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-line">
-              <div className="h-full rounded-full bg-(--t)" style={{ width: `${share * 100}%` }} />
+          <div className="min-w-0 flex-1 py-1">
+            <div className="flex items-baseline gap-2">
+              <h3 className="truncate font-display text-[18px] font-semibold leading-tight">{circle.name}</h3>
+              {circle.sample && <span className="shrink-0 text-[12px] font-medium text-ink-faint">Sample</span>}
             </div>
-            <span className="tnum text-[13px] text-ink-faint">
-              {complete ? 'Done' : `${paidIds.size}/${members.length}`}
-              {owed.length > 0 && <span className="font-semibold text-late"> · {owed.length} owed</span>}
-              {toConfirm > 0 && <span className="font-semibold text-(--t-text)"> · {toConfirm} to confirm</span>}
-            </span>
+            <p className="mt-1 truncate text-[15px] text-ink-soft">
+              {complete ? (
+                'Complete'
+              ) : (
+                <>
+                  {turnName(turn, firstName)}{' '}
+                  <span className="tnum font-semibold text-ink">{formatMoney(ledger.pot, circle.currency)}</span>{' '}
+                  <span className={late ? 'font-semibold text-late' : ''}>{relativeDue(due)}</span>
+                </>
+              )}
+            </p>
+            <div className="mt-2.5 flex items-center gap-2.5">
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-line">
+                <div className="h-full rounded-full bg-(--t)" style={{ width: `${share * 100}%` }} />
+              </div>
+              <span className="tnum text-[13px] text-ink-faint">
+                {complete ? 'Done' : `${paidIds.size}/${members.length}`}
+                {owed.length > 0 && <span className="font-semibold text-late"> · {owed.length} owed</span>}
+                {toConfirm > 0 && <span className="font-semibold text-(--t-text)"> · {toConfirm} to confirm</span>}
+              </span>
+            </div>
           </div>
-        </div>
-      </Link>
+        </Link>
+      </SwipeRow>
+      <RemindSheet
+        target={reminding ? 'choose' : null} onClose={() => setReminding(false)} snapshot={snapshot}
+        onGroup={() => shareToGroup(reminderText(snapshot))}
+      />
     </li>
   )
 }

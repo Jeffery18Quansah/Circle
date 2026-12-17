@@ -1,18 +1,29 @@
 // Turning automatic texts on and off for a circle. The server does the sending (supabase/functions/sms-send).
-import { useEffect, useState } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { currentUserId, supabase } from './cloud'
+import { myName } from './profile'
+
+const KEY = 'circle.smsAvailable'
+const listeners = new Set<() => void>()
+let asked = false
+let available = (() => { try { return supabase !== null && localStorage.getItem(KEY) === '1' } catch { return false } })()
 
 /**
- * Whether automatic texts are switched on for the whole app (sms_settings in 0007_sms_reminders.sql).
- * False offline or before that's set up, which hides the feature.
+ * Whether SMS is switched on for the whole app (sms_settings in 0007_sms_reminders.sql). False hides it everywhere.
+ * Asked once each time the app opens; offline, the last answer stands.
  */
 export function useSmsAvailable() {
-  const [available, setAvailable] = useState(false)
   useEffect(() => {
-    supabase?.from('sms_settings').select('enabled').maybeSingle()
-      .then(({ data }) => setAvailable(data?.enabled === true))
+    if (asked || !supabase) return
+    asked = true
+    supabase.from('sms_settings').select('enabled').maybeSingle().then(({ data, error }) => {
+      if (error) { asked = false; return }
+      available = data?.enabled === true
+      try { localStorage.setItem(KEY, available ? '1' : '0') } catch { /* storage unavailable */ }
+      listeners.forEach((l) => l())
+    })
   }, [])
-  return available
+  return useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb) }, () => available)
 }
 
 export interface SentSms { id: number; memberId: string; round: number; status: 'sending' | 'sent' | 'failed'; at: number }
@@ -40,8 +51,8 @@ export async function loadAutoSms(circleId: string): Promise<AutoSms> {
   const mine = circles.data!.find((c) => c.circle_id === circleId)
   return {
     on: mine?.enabled ?? false,
-    // First time here: use the name from another circle.
-    organizerName: mine?.organizer_name ?? circles.data![0]?.organizer_name ?? '',
+    // First time here: use their own name, or the one from another circle.
+    organizerName: mine?.organizer_name ?? (myName().slice(0, 18) || circles.data![0]?.organizer_name || ''),
     usedThisMonth: used.data!.length,
     monthlyLimit: settings.data!.monthly_limit,
     recent: recent.data!.map((r) => ({ id: r.id, memberId: r.member_id, round: r.round, status: r.status, at: Date.parse(r.created_at) })),

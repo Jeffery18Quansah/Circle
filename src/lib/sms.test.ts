@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { planSms, smsNumber, smsText, type SmsCircle } from './sms'
+import { planSms, remindSms, smsNumber, smsText, type SmsCircle } from './sms'
 import type { Member } from './db'
 import type { LedgerPayment } from './ledger'
 
@@ -73,5 +73,34 @@ describe('smsText', () => {
   it('still reads well when a name has no plain letters', () => {
     expect(smsText({ name: '🎉', organizer: '', circle: '💰', currency: 'GHS', amount: 50 }))
       .toBe('Hello, your GHS 50 for your susu is late. Please pay it soon. - your organizer, via Circle')
+  })
+})
+
+describe('remindSms', () => {
+  const remind = (payments: LedgerPayment[], i = 0, everyone = members) => remindSms(circle, everyone, payments, 'Yaw', `m${i}`)
+
+  it('asks for this round any number of days ahead, with earlier rounds added', () => {
+    on('2026-01-08')
+    expect(remind(round1)).toMatchObject({ round: 1, to: '+233241234560', text: 'Ama, please pay GHS 100 for Susu by Mon 12 Jan. - Yaw, via Circle' })
+    expect(remind([pay(0, 1), pay(0, 2)])).toMatchObject({
+      text: 'Ama, please pay GHS 100 for Susu by Mon 12 Jan. You also owe GHS 100 from before. - Yaw, via Circle',
+    })
+  })
+
+  it('says late once the date has passed, and adds it all up', () => {
+    on('2026-01-13')
+    expect(remind([pay(0, 1), pay(0, 2), pay(1, 0, 40)])).toMatchObject({ text: 'Ama, your GHS 160 for Susu is late. Please pay it soon. - Yaw, via Circle' })
+  })
+
+  it('covers someone who only owes an earlier round', () => {
+    on('2026-01-08')
+    expect(remind([pay(0, 1), pay(0, 2), pay(1, 0)])).toMatchObject({ round: 0, text: 'Ama, your GHS 100 for Susu is late. Please pay it soon. - Yaw, via Circle' })
+  })
+
+  it('says why there is no text', () => {
+    on('2026-01-08')
+    expect(remind([...round1, pay(1, 0)])).toBe('not_owing')
+    expect(remind(round1, 9)).toBe('not_owing')
+    expect(remind(round1, 0, [{ ...members[0], phone: undefined }, members[1], members[2]])).toBe('no_number')
   })
 })

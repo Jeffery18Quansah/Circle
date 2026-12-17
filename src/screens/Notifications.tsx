@@ -42,14 +42,15 @@ export default function Notifications() {
 
   const togglePref = async (key: keyof PushPrefs) => {
     if (!state) return
-    const nextPrefs = { ...state.prefs, [key]: !state.prefs[key] }
-    setState({ ...state, prefs: nextPrefs })
+    const on = !state.prefs[key]
+    const show = (value: boolean) => setState((s) => s && { ...s, prefs: { ...s.prefs, [key]: value } })
+    show(on)
     setError(null)
     tap()
     try {
-      await savePushPreferences(nextPrefs)
+      await savePushPreferences({ [key]: on })
     } catch (e) {
-      setState(state)
+      show(!on)
       setError(e instanceof Error ? e.message : "Couldn't save that.")
     }
   }

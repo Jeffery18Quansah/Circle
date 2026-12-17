@@ -3,6 +3,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { reply } from '../_shared/http.ts'
 import { sendSms } from '../_shared/africastalking.ts'
+import { loadCircle } from '../_shared/circle-data.ts'
 import { planSms } from '../_shared/sms.js' // built from src/lib/sms.ts
 
 const PAGE = 500
@@ -46,34 +47,13 @@ Deno.serve(async (req) => {
   return reply(problem ? 502 : 200, { ...total, problem })
 
   async function plan(owner: string, circleId: string, organizer: string) {
-    const mine = (table: string, columns: string) => db.from(table).select(columns).eq('owner_id', owner).eq('circle_id', circleId)
-    const [circle, members, payments, reports] = await Promise.all([
-      db.from('circles').select('name, amount, currency, frequency, start_date, current_round, status')
-        .eq('owner_id', owner).eq('id', circleId).eq('deleted', false).maybeSingle(),
-      mine('members', 'id, circle_id, name, phone, position, joined_round, left_round, turns').eq('deleted', false),
-      mine('payments', 'round, member_id, amount, fine').eq('deleted', false),
-      mine('payment_reports', 'member_id').eq('status', 'pending'),
+    const [data, reports] = await Promise.all([
+      loadCircle(db, owner, circleId),
+      db.from('payment_reports').select('member_id').eq('owner_id', owner).eq('circle_id', circleId).eq('status', 'pending'),
     ])
-    for (const r of [circle, members, payments, reports]) if (r.error) throw r.error
-    if (!circle.data) return [] // deleted
-
-    const c = circle.data
-    const optional = (x: unknown) => (x === null ? undefined : Number(x))
-    // deno-lint-ignore no-explicit-any
-    const rows = (r: { data: unknown }) => r.data as any[]
-    return planSms(
-      {
-        name: c.name, amount: Number(c.amount), currency: c.currency, frequency: c.frequency,
-        startDate: c.start_date, currentRound: c.current_round, status: c.status,
-      },
-      rows(members).map((m) => ({
-        id: m.id, circleId: m.circle_id, name: m.name, phone: m.phone ?? undefined, position: m.position,
-        joinedRound: m.joined_round ?? undefined, leftRound: m.left_round ?? undefined, turns: m.turns ?? undefined,
-      })),
-      rows(payments).map((p) => ({ round: p.round, memberId: p.member_id, amount: optional(p.amount), fine: optional(p.fine) })),
-      organizer,
-      new Set(rows(reports).map((r) => r.member_id)),
-    )
+    if (reports.error) throw reports.error
+    if (!data) return [] // deleted
+    return planSms(data.circle, data.members, data.payments, organizer, new Set(reports.data.map((r) => r.member_id)))
   }
 
   async function deliver(owner: string, circleId: string, p: { memberId: string; round: number; kind: string; to: string; text: string }) {

@@ -1,7 +1,7 @@
 # Settings for the Supabase command line (npx supabase ...).
 project_id = "circle"
 
-# The functions check the caller themselves: paystack-start and paystack-check read the signed-in account,
+# The functions check the caller themselves: paystack-start, paystack-check and sms-remind read the signed-in account,
 # paystack-webhook checks Paystack's signature, and sms-send checks the schedule's token.
 [functions.paystack-start]
 verify_jwt = false
@@ -10,6 +10,9 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.sms-send]
+verify_jwt = false
+
+[functions.sms-remind]
 verify_jwt = false
 
 [functions.paystack-webhook]

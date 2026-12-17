@@ -1,11 +1,13 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Bell, ChevronRight, CloudUpload, DatabaseBackup, Download, Sparkles } from 'lucide-react'
+import { Bell, ChevronRight, CloudUpload, DatabaseBackup, Download, Sparkles, UserRound } from 'lucide-react'
 import { lastBackupAt } from '../lib/backup'
 import { useProUntil } from '../lib/pro'
 import { install, useInstallWay } from '../lib/install'
 import { supabase, useAccount } from '../lib/cloud'
 import { pushConfigured } from '../lib/push'
+import { useMyName } from '../lib/profile'
+import { NameSheet } from '../components/NameSheet'
 import { BRAND } from '../lib/theme'
 import { PatternBand } from '../components/Art'
 import { AndroidSteps, IPhoneSteps } from '../components/InstallPrompt'
@@ -19,6 +21,8 @@ export default function Settings() {
   const installWay = useInstallWay()
   const lastSaved = lastBackupAt()
   const account = useAccount()
+  const name = useMyName()
+  const [naming, setNaming] = useState(false)
 
   return (
     <div className="pb-tabbar flex min-h-dvh flex-col">
@@ -30,6 +34,13 @@ export default function Settings() {
       </PatternBand>
 
       <ul className="mx-5 mt-8 overflow-hidden rounded-[22px] bg-surface">
+        <li className="border-b-2 border-page">
+          <button onClick={() => setNaming(true)} className="block w-full text-left active:bg-line">
+            <Row icon={<UserRound size={20} />} title="Your name" detail={name || 'Add your name'}>
+              <ChevronRight size={20} className="text-ink-faint" aria-hidden />
+            </Row>
+          </button>
+        </li>
         <li className="border-b-2 border-page">
           <Link to="/pro" className="block active:bg-line">
             <Row
@@ -93,6 +104,7 @@ export default function Settings() {
           </Link>
         </li>
       </ul>
+      <NameSheet open={naming} onClose={() => setNaming(false)} />
 
       <div className="mt-auto flex flex-col items-center gap-2 px-5 pt-14 text-center">
         <Logo height={26} onLight />

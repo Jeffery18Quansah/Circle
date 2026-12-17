@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -17,6 +17,22 @@ function memberLinksInDev(): Plugin {
   }
 }
 
+/** Without these the app builds fine but has no accounts, Pro, SMS or member links, so don't let that go live. */
+function requireSupabaseOnVercel(): Plugin {
+  return {
+    name: 'require-supabase-on-vercel',
+    apply: 'build',
+    config(_config, { mode }) {
+      if (process.env.VERCEL_ENV !== 'production') return
+      const env = loadEnv(mode, process.cwd(), 'VITE_')
+      const missing = ['VITE_SUPABASE_URL', 'VITE_SUPABASE_PUBLISHABLE_KEY'].filter((name) => !env[name]?.trim())
+      if (missing.length) {
+        throw new Error(`Missing ${missing.join(' and ')}. Add it in Vercel under Settings > Environment Variables, then redeploy.`)
+      }
+    },
+  }
+}
+
 export default defineConfig({
   // The member page is served at /v/<token>, so files must have absolute paths.
   base: '/',
@@ -24,6 +40,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     memberLinksInDev(),
+    requireSupabaseOnVercel(),
     // Makes the organizer app installable, lets it open offline, and receives Web Push notifications.
     VitePWA({
       strategies: 'injectManifest',

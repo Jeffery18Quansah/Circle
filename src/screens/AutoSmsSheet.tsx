@@ -9,7 +9,7 @@ interface AutoSmsSheetProps { open: boolean; onClose: () => void; snapshot: Snap
 /** Turns automatic texts on or off for a circle, and shows what was sent. Needs Pro, so also a signed-in account. */
 export function AutoSmsSheet({ open, onClose, snapshot }: AutoSmsSheetProps) {
   return (
-    <Sheet open={open} onClose={onClose} label="Automatic texts">
+    <Sheet open={open} onClose={onClose} label="Automatic SMS">
       {/* Mounted only while open, so it loads afresh each time. */}
       {open && <AutoSmsBody snapshot={snapshot} onDone={onClose} />}
     </Sheet>
@@ -50,7 +50,7 @@ function AutoSmsBody({ snapshot: s, onDone }: { snapshot: Snapshot; onDone: () =
 
   return (
     <>
-      <h2 className="font-display text-[24px] font-bold">Automatic texts</h2>
+      <h2 className="font-display text-[24px] font-bold">Automatic SMS</h2>
       <p className="mt-1 text-[15px] text-ink-soft">
         Circle texts people who still owe: the day before collection, and once more if they're late. Texts go out in the morning, in English.
       </p>

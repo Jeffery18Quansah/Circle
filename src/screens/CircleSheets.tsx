@@ -1,7 +1,7 @@
-// Bottom sheets used only by the circle screen (CircleDetail).
+// Bottom sheets for the circle screen (CircleDetail). Unpaid uses the payment ones too.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Camera, Check, Copy, Link2, Link2Off, Receipt, Send } from 'lucide-react'
+import { BellRing, Camera, Check, Copy, Link2, Link2Off, Receipt, Send } from 'lucide-react'
 import { createMemberLink, getMemberLink, turnOffMemberLink } from '../lib/share-links'
 import { db, type Member, type Payment } from '../lib/db'
 import {
@@ -360,7 +360,6 @@ interface MemberLinkSheetProps {
   circleName: string
   signedIn: boolean
   onSignIn: () => void
-  onLinkChange: (link: string | null) => void // keeps the circle screen's share messages up to date
 }
 
 /** Make, share or turn off the circle's link for members. */
@@ -376,7 +375,7 @@ export function MemberLinkSheet({ open, onClose, ...rest }: MemberLinkSheetProps
 type LinkState = { status: 'loading' } | { status: 'ready'; link: string | null } | { status: 'failed' }
 
 function MemberLinkBody({
-  circleId, circleName, signedIn, onSignIn, onLinkChange, onDone,
+  circleId, circleName, signedIn, onSignIn, onDone,
 }: Omit<MemberLinkSheetProps, 'open' | 'onClose'> & { onDone: () => void }) {
   const [state, setState] = useState<LinkState>(signedIn ? { status: 'loading' } : { status: 'ready', link: null })
   const [busy, setBusy] = useState(false)
@@ -386,7 +385,7 @@ function MemberLinkBody({
   const load = () => {
     setState({ status: 'loading' })
     getMemberLink(circleId)
-      .then((link) => { setState({ status: 'ready', link }); onLinkChange(link) })
+      .then((link) => setState({ status: 'ready', link }))
       .catch(() => setState({ status: 'failed' }))
   }
 
@@ -400,7 +399,7 @@ function MemberLinkBody({
     setMessage('')
     setCopied(false)
     action()
-      .then((link) => { setState({ status: 'ready', link }); onLinkChange(link) })
+      .then((link) => setState({ status: 'ready', link }))
       .catch((e: Error) => setMessage(e.message))
       .finally(() => setBusy(false))
   }
@@ -556,6 +555,7 @@ interface PaymentSheetProps {
   snapshot: Snapshot
   onProof: (target: PaymentTarget) => void
   onNotPaid: (target: PaymentTarget) => void
+  onRemind: (member: Member) => void
   onSaved: (message: string) => void
 }
 
@@ -572,7 +572,7 @@ export function PaymentSheet({ target, onClose, snapshot: s, ...rest }: PaymentS
 const moneyInput = (v: string) => v.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1')
 
 function PaymentForm({
-  target, snapshot: s, onDone, onProof, onNotPaid, onSaved,
+  target, snapshot: s, onDone, onProof, onNotPaid, onRemind, onSaved,
 }: Omit<PaymentSheetProps, 'target' | 'onClose'> & { target: PaymentTarget; onDone: () => void }) {
   const { round, member } = target
   const c = s.circle
@@ -612,7 +612,12 @@ function PaymentForm({
       <div className="mt-5 space-y-5">
         {d.balance > 0 && (
           <Button className="w-full" disabled={busy} onClick={() => run(() => recordPayment(c, round, member, d.balance), `${firstName(member.name)} paid in full`)}>
-            <Check size={18} /> Paid the rest · {money(d.balance)}
+            Paid the rest · {money(d.balance)}
+          </Button>
+        )}
+        {d.balance > 0 && (
+          <Button variant="secondary" className="!mt-2 w-full" onClick={() => { onDone(); onRemind(member) }}>
+            <BellRing size={18} /> Remind {firstName(member.name)}
           </Button>
         )}
 

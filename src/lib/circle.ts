@@ -394,6 +394,15 @@ export async function updateCircle(circle: Circle, edit: CircleEdit) {
   })
 }
 
+/** Adds or changes one person's phone number. */
+export async function savePhone(c: Circle, member: Member, phone: string) {
+  await db.transaction('rw', [db.members, db.events], async () => {
+    await db.members.update(member.id, { phone: cleanPhone(phone) })
+    await log(c.id, 'edited', `Edited: details updated for ${member.name}`)
+  })
+}
+
+/** Deletes a circle and everything recorded in it. */
 export async function deleteCircle(id: string) {
   await db.transaction('rw', [db.circles, db.members, db.payments, db.payouts, db.events, db.photos], async () => {
     await db.circles.delete(id)
@@ -575,10 +584,6 @@ export function personalReminderText(s: Snapshot, member: Member) {
   lines.push(w.thanks)
   return lines.join('\n')
 }
-
-/** The same reminder for a text message: no emoji, bold marks or ₵ sign, which make a text cost more. */
-export const personalTextMessage = (s: Snapshot, member: Member) =>
-  personalReminderText(s, member).replace(/ 👋|\*/gu, '').replace(/GH₵/g, 'GHS ')
 
 /** "Due today." or "Due Fri, 18 Dec.", in the circle's language. */
 function whenDue(c: Circle) {

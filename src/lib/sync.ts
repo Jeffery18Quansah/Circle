@@ -235,6 +235,7 @@ async function push(userId: string) {
 let timer: ReturnType<typeof setTimeout> | undefined
 let running = false
 let again = false
+let current: Promise<unknown> = Promise.resolve() // the run in progress, or the last one
 
 /** Syncs soon. Calls close together are merged into one run. */
 export function requestSync(delayMs = 2000) {
@@ -249,7 +250,7 @@ function run() {
     return
   }
   running = true
-  currentUserId()
+  current = currentUserId()
     .then(async (userId) => {
       if (!userId) return setState({ status: 'signed-out', lastSyncedAt: null })
       if (!navigator.onLine) return setState({ ...state, status: 'offline' })
@@ -281,6 +282,14 @@ function run() {
         requestSync()
       }
     })
+}
+
+/** Syncs everything changed up to now and waits for it. True when phone and cloud agree. */
+export async function syncNow() {
+  if (running) await current // it may have read the data before the latest change
+  run()
+  await current
+  return state.status === 'synced'
 }
 
 /** After signing out: forget what was sent, so the next account starts fresh. Circles stay on the phone. */

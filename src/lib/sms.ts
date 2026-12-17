@@ -1,4 +1,4 @@
-// Automatic SMS reminders: who gets a text today, and what it says.
+// SMS reminders: who gets an automatic text today, and what every text says.
 // No database or browser code: the app shows the example from here, and the server sends from the same rules.
 //
 // The server uses a built copy, supabase/functions/_shared/sms.js. After changing this file, or ledger, rounds
@@ -55,6 +55,32 @@ export function planSms(
     }
   }
   return planned
+}
+
+/**
+ * The text for one person when the organizer taps Send SMS: everything they owe, however far off the date is.
+ * Or why there isn't one.
+ */
+export function remindSms(
+  circle: SmsCircle, everyone: Member[], payments: LedgerPayment[], organizer: string, memberId: string,
+): { to: string; text: string; round: number } | 'not_owing' | 'no_number' {
+  const m = everyone.find((x) => x.id === memberId)
+  if (!m) return 'not_owing'
+  const ledger = buildLedger(circle, everyone, payments)
+  const now = Math.max(ledger.thisRound.find((d) => d.member.id === m.id)?.balance ?? 0, 0)
+  const missed = ledger.owed.filter((o) => o.member.id === m.id)
+  const earlier = round2(missed.reduce((sum, o) => sum + o.balance, 0))
+  if (now + earlier <= 0) return 'not_owing'
+  const to = smsNumber(m.phone, circle.currency)
+  if (!to) return 'no_number'
+
+  const round = now > 0 ? circle.currentRound : Math.max(...missed.map((o) => o.round))
+  const due = dueDate(circle, round)
+  const message = { name: m.name, organizer, circle: circle.name, currency: circle.currency }
+  const text = daysUntil(due) < 0 ? smsText({ ...message, amount: round2(now + earlier) })
+    : now > 0 ? smsText({ ...message, amount: now, due, earlier })
+    : smsText({ ...message, amount: earlier, due }) // the pot was paid out early, so its date is still ahead
+  return { to, text, round }
 }
 
 // ---------- wording ----------

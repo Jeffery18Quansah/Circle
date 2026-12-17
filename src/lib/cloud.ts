@@ -72,6 +72,7 @@ export function onBeforeSignOut(task: () => Promise<void>) {
  */
 export async function signOut() {
   if (!supabase) return
-  await Promise.all([...beforeSignOut].map((task) => task().catch(() => { /* offline: sign out anyway */ })))
+  const tasks = Promise.all([...beforeSignOut].map((task) => task().catch(() => { /* offline: sign out anyway */ })))
+  await Promise.race([tasks, new Promise((done) => setTimeout(done, 3000))]) // don't hang on a weak connection
   await supabase.auth.signOut({ scope: 'local' })
 }
