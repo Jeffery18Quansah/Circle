@@ -23,3 +23,6 @@ verify_jwt = false
 
 [functions.push-report]
 verify_jwt = false
+
+[functions.push-test]
+verify_jwt = false
