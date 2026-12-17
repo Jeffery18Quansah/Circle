@@ -23,6 +23,8 @@ export default function Paywall() {
   const [plan, setPlan] = useState<Plan>('yearly')
   const [prices, setPrices] = useState<Prices | null | undefined>(undefined) // undefined = loading
   const [buying, setBuying] = useState(false)
+  const [attempt, setAttempt] = useState(0) // goes up with "Check again"
+  const [unsure, setUnsure] = useState(false) // no answer about the payment yet
   const [checking, setChecking] = useState(false) // waiting to hear about a payment, so don't offer to pay twice
   const [message, setMessage] = useState<string | null>(null)
   const fromNew = params.get('from') === 'new'
@@ -32,20 +34,26 @@ export default function Paywall() {
     getPrices().then(setPrices)
   }, [])
 
-  // Back from Paystack: wait until the server has heard about the payment.
+  // Back from Paystack: find out whether the payment went through.
   useEffect(() => {
     if (!payment || !supabase || !account) return
     let stopped = false
     setChecking(true)
+    setUnsure(false)
     setMessage('Checking your payment…')
-    waitForPayment(payment, () => stopped).then((paid) => {
+    waitForPayment(payment, () => stopped).then((result) => {
       if (stopped) return
       setChecking(false)
-      if (paid) success()
-      setMessage(paid ? 'Payment received. Thank you!' : "We haven't heard from Paystack yet. If you paid, Pro switches on by itself soon.")
+      setUnsure(result === 'waiting')
+      if (result === 'paid') success()
+      setMessage(
+        result === 'paid' ? 'Payment received. Thank you!'
+        : result === 'failed' ? "The payment didn't go through. You can try again."
+        : "Paystack hasn't confirmed your payment yet. If you approved it, check again in a minute.",
+      )
     })
     return () => { stopped = true }
-  }, [payment, account])
+  }, [payment, account, attempt])
 
   const buy = () => {
     if (supabase && !account) return navigate('/account?next=pro')
@@ -128,6 +136,9 @@ export default function Paywall() {
           </p>
           {message && (
             <p role="status" className="mt-3 text-center text-[15px] font-semibold">{message}</p>
+          )}
+          {unsure && (
+            <Button variant="secondary" className="mt-3 w-full" onClick={() => setAttempt((n) => n + 1)}>Check again</Button>
           )}
         </div>
       </div>

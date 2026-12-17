@@ -97,7 +97,7 @@ export async function buyPro(plan: Plan): Promise<void> {
   if (proTestMode) return saveUntil(Date.now() + 30 * 86_400_000)
   if (!supabase) throw new Error("Pro isn't available in this version.")
   const { data, error } = await supabase.functions.invoke<{ url: string }>('paystack-start', { body: { plan } })
-  if (error || !data?.url) throw new Error("Couldn't open the payment page. Check your connection and try again.")
+  if (error || !data?.url) throw new Error("Couldn't open the payment page. Try again in a moment.")
   window.location.assign(data.url)
 }
 
@@ -113,18 +113,18 @@ export function openPaymentReturn() {
   window.history.replaceState(null, '', `/#/pro?payment=${reference}`)
 }
 
+export type PaymentResult = 'paid' | 'failed' | 'waiting'
+
 /**
- * Waits for the server to hear from Paystack, which usually takes a few seconds.
- * Returns false if it hasn't after about a minute (Pro still switches on once it does).
+ * Has the server ask Paystack about a payment until there's an answer.
+ * Still 'waiting' after about a minute means the person hasn't approved it yet, or Paystack can't be reached.
  */
-export async function waitForPayment(reference: string, stopped: () => boolean) {
-  for (let i = 0; i < 20 && !stopped(); i++) {
-    const { data } = await supabase!.from('pro_payments').select('status').eq('reference', reference).maybeSingle()
-    if (data?.status === 'paid') {
-      await refreshPro()
-      return true
-    }
-    await new Promise((resolve) => setTimeout(resolve, 3000))
+export async function waitForPayment(reference: string, stopped: () => boolean): Promise<PaymentResult> {
+  for (let i = 0; i < 12 && !stopped(); i++) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, 5000))
+    const { data } = await supabase!.functions.invoke<{ status: PaymentResult }>('paystack-check', { body: { reference } })
+    if (data?.status === 'paid') await refreshPro()
+    if (data?.status === 'paid' || data?.status === 'failed') return data.status
   }
-  return false
+  return 'waiting'
 }

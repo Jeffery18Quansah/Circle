@@ -1,16 +1,10 @@
 // Starts a Pro payment: makes a Paystack checkout for the signed-in organizer and returns its address.
 // Secrets it needs: PAYSTACK_SECRET_KEY, and SITE_URL (the app's address, no slash at the end).
 import { createClient } from 'npm:@supabase/supabase-js@2'
-
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-}
-const reply = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } })
+import { preflight, reply } from '../_shared/http.ts'
 
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
+  if (req.method === 'OPTIONS') return preflight()
 
   const secret = Deno.env.get('PAYSTACK_SECRET_KEY')
   const site = Deno.env.get('SITE_URL')?.replace(/\/+$/, '')

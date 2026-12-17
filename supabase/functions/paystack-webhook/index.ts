@@ -1,4 +1,4 @@
-// Paystack calls this when a payment succeeds. It's the only thing that turns Pro on.
+// Paystack calls this when a payment succeeds, even if the person never comes back to the app.
 // Put its address in Paystack: Settings > API Keys & Webhooks > Webhook URL.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { signedByPaystack } from '../_shared/signature.ts'
