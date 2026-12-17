@@ -35,9 +35,11 @@ Offline use and the install button only work in a real build: `npm run build`, t
 | `src/lib/export.ts` | Spreadsheet (CSV) export of one circle |
 | `src/lib/photo.ts` | Shrinks receipt photos before saving |
 | `src/lib/pro.ts` | Free limit and Pro |
-| `supabase/functions/` | Server code for Paystack payments |
+| `src/lib/sms.ts` | Automatic texts: who gets one today, and the wording. Run `npm run build:functions` after changing it |
+| `src/lib/auto-sms.ts` | Turning automatic texts on for a circle |
+| `supabase/functions/` | Server code for Paystack payments and automatic texts |
 | `src/components/Ring.tsx` | The ring of member beads |
-| `src/components/WhatsAppButton.tsx` | One-tap WhatsApp reminder to one person |
+| `src/components/RemindButton.tsx` | Reminds one person by WhatsApp or text |
 | `public/circle-*.svg` | Logo files. The in-app logo is the `Logo` component in `src/components/ui.tsx` |
 | `src/screens/` | Tabs: Home, Unpaid, Settings. Others: New circle, Circle detail (+ its sheets), Edit circle, Paywall, Backup |
 | `src/components/TabBar.tsx` | Bottom tab bar and the layout for the three main screens |
@@ -51,7 +53,7 @@ The phone's own database stays what the screens read, so the app works offline (
 
 To switch it on:
 
-1. In Supabase, create a project. Open **SQL Editor** and run each file in `supabase/migrations/`, in order (`0001` to `0006`).
+1. In Supabase, create a project. Open **SQL Editor** and run each file in `supabase/migrations/`, in order (`0001` to `0007`).
    An existing project needs any files it hasn't run yet **before** the new app version goes live, or syncing fails.
 2. **Authentication > Sign In / Providers > Email**: keep Email on. Sign-in uses a code, not a link.
 3. **Authentication > Emails > Templates**: in both **Magic Link** and **Confirm signup**, add the code to the
@@ -106,3 +108,43 @@ Prices are in the `pro_prices` table, in pesewas (2000 = GH₵20). Change one in
 `update public.pro_prices set amount_minor = 3000 where plan = 'monthly';`
 
 Without Supabase, "Get Pro" in `npm run dev` just switches Pro on for 30 days, for testing.
+
+## Automatic texts (Africa's Talking)
+
+Organizers with Pro can have Circle text people who still owe: once the day before collection (or on the day), and
+once if they're late. Members with a waiting "I've paid" report aren't texted. Only Ghana mobile numbers get texts, each organizer has a
+monthly limit, and the same reminder never goes out twice. Members' numbers are sent to Africa's Talking to do this.
+
+1. Run migration `0007`, then deploy the functions: `npx supabase functions deploy`.
+2. In Supabase, under **Edge Functions > Secrets**, add:
+
+   | Name | Testing | Live |
+   |---|---|---|
+   | `AT_USERNAME` | `sandbox` | your Africa's Talking app's username |
+   | `AT_API_KEY` | the sandbox app's key | the live app's key |
+   | `AT_SENDER_ID` | leave out | your approved sender name |
+
+3. Start it every morning at 9:00 and again at 10:00 (Ghana time) in case the first run had a problem. In the SQL Editor:
+
+   ```sql
+   create extension if not exists pg_cron;
+   create extension if not exists pg_net;
+
+   select cron.schedule('sms-reminders', '0 9,10 * * *', $$
+     select net.http_post(
+       url := 'https://YOUR_PROJECT_REF.supabase.co/functions/v1/sms-send',
+       headers := jsonb_build_object('x-run-token', (select token from public.sms_runner)),
+       body := '{}'::jsonb,
+       timeout_milliseconds := 60000
+     );
+   $$);
+   ```
+
+4. Switch the feature on. Until then the app hides it and nothing is sent:
+   `update public.sms_settings set enabled = true;`
+
+To try it without waiting for the morning, run the `select net.http_post(...)` part by itself.
+**Edge Functions > sms-send > Logs** shows how many texts went out, or what's wrong with the account.
+
+- Stop every text at once: `update public.sms_settings set enabled = false;`
+- Change the limit: `update public.sms_settings set monthly_limit = 200;`

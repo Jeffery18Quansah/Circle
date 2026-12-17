@@ -54,6 +54,11 @@ export function openWhatsApp(number: string, text: string) {
   window.open(`https://wa.me/${number}?text=${encodeURIComponent(text)}`, '_blank', 'noopener')
 }
 
+/** Opens the phone's SMS app with the message already typed. `number` is digits with country code. */
+export function openTextMessage(number: string, text: string) {
+  window.location.href = `sms:+${number}?&body=${encodeURIComponent(text)}` // "?&" works on both Android and iPhone
+}
+
 /** Downloads a text file. */
 export function saveTextFile(fileName: string, text: string, type = 'application/json') {
   const url = URL.createObjectURL(new Blob([text], { type }))

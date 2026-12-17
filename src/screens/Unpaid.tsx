@@ -8,7 +8,7 @@ import {
 import { BRAND, getTheme, themeVars } from '../lib/theme'
 import { shareText, tap } from '../lib/device'
 import { Calabash, PatternBand } from '../components/Art'
-import { WhatsAppButton } from '../components/WhatsAppButton'
+import { RemindButton } from '../components/RemindButton'
 import { MarkPaidButton, PageTitle, Toast, useToast } from '../components/ui'
 
 /** Everyone still owing, across all circles, soonest collection first. */
@@ -101,7 +101,7 @@ function CircleGroup({ snapshot: s, onPaid }: CircleGroupProps) {
                   Round {d.round + 1} · {formatMoney(d.balance, c.currency)}{d.paid > 0 && ' left'} · {relativeDue(due)}
                 </span>
               </span>
-              <WhatsAppButton snapshot={s} member={d.member} />
+              <RemindButton snapshot={s} member={d.member} />
               <MarkPaidButton name={d.member.name} round={d.round} onClick={() => onPaid(d)} />
             </li>
           )

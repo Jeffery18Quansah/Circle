@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
-  ArrowLeft, ArrowUpDown, BellRing, Check, ChevronRight, FileSpreadsheet, FileText, History, Languages, Link2,
+  ArrowLeft, ArrowUpDown, BellRing, Check, ChevronRight, FileSpreadsheet, FileText, History, Languages, Link2, MessageSquareText,
   MoreHorizontal, Pencil, RotateCcw, Share2, Trash2, X,
 } from 'lucide-react'
 import { db, type Member } from '../lib/db'
@@ -24,7 +24,9 @@ import { goBack } from '../lib/nav'
 import { saveTextFile, shareText, success, tap } from '../lib/device'
 import { Ring } from '../components/Ring'
 import { Calabash, PatternBand } from '../components/Art'
-import { WhatsAppButton } from '../components/WhatsAppButton'
+import { RemindButton } from '../components/RemindButton'
+import { useSmsAvailable } from '../lib/auto-sms'
+import { AutoSmsSheet } from './AutoSmsSheet'
 import { Button, IconButton, MarkPaidButton, Sheet, Toast, useToast } from '../components/ui'
 import {
   HistorySheet, LanguageSheet, MemberLinkSheet, PaymentSheet, PayoutSheet, ProofButton, ProofSheet, RoundSheet, StatementsSheet,
@@ -48,11 +50,13 @@ export default function CircleDetail() {
   const [swapping, setSwapping] = useState(false)
   const [linkSheet, setLinkSheet] = useState(false)
   const [languages, setLanguages] = useState(false)
+  const [autoSms, setAutoSms] = useState(false)
   const [answering, setAnswering] = useState<string | null>(null) // the report being saved
   const [memberLink, setMemberLink] = useState<string | null>(null)
   const toast = useToast()
   const pro = usePro()
   const account = useAccount()
+  const smsAvailable = useSmsAvailable()
   const allReports = useReports()
 
   const snapshot = useLiveQuery(async () => {
@@ -305,7 +309,7 @@ export default function CircleDetail() {
                     Round {o.round + 1} · {money(o.balance)}{o.paid > 0 && ` left of ${money(o.due)}`}{o.fine > 0 && ' incl. fine'}
                   </span>
                 </button>
-                <WhatsAppButton snapshot={snapshot} member={o.member} />
+                <RemindButton snapshot={snapshot} member={o.member} />
                 <MarkPaidButton name={o.member.name} round={o.round} onClick={() => markLatePaid(o)} />
               </li>
             ))}
@@ -370,7 +374,7 @@ export default function CircleDetail() {
                     {payment && d.paid > 0 ? (
                       <ProofButton payment={payment} name={m.name} onClick={() => setProofFor({ round: circle.currentRound, member: m })} />
                     ) : (
-                      <WhatsAppButton snapshot={snapshot} member={m} />
+                      <RemindButton snapshot={snapshot} member={m} />
                     )}
                   </span>
                   <IconButton
@@ -496,6 +500,7 @@ export default function CircleDetail() {
         onLinkChange={setMemberLink}
       />
       <LanguageSheet open={languages} onClose={() => setLanguages(false)} snapshot={snapshot} />
+      <AutoSmsSheet open={autoSms} onClose={() => setAutoSms(false)} snapshot={snapshot} />
       <HistorySheet open={history} onClose={() => setHistory(false)} circleId={circle.id} />
       <SwapSheet
         open={swapping}
@@ -527,8 +532,14 @@ export default function CircleDetail() {
           <MenuItem onClick={() => { setMenu(false); share() }}><Share2 size={20} /> Share update</MenuItem>
           <MenuItem onClick={() => { setMenu(false); if (pro) setStatements(true); else navigate('/pro') }}>
             <FileText size={20} /> Statements
-            {!pro && <span className="ml-auto rounded-full bg-(--t-accent) px-2 py-0.5 text-[12px] font-bold text-(--t-accent-on)">Pro</span>}
+            {!pro && <ProBadge />}
           </MenuItem>
+          {smsAvailable && circle.status === 'active' && !circle.sample && (
+            <MenuItem onClick={() => { setMenu(false); if (pro && account) setAutoSms(true); else navigate('/pro') }}>
+              <MessageSquareText size={20} /> Automatic texts
+              {!pro && <ProBadge />}
+            </MenuItem>
+          )}
           {memberLinksAvailable && (
             <MenuItem onClick={() => { setMenu(false); setLinkSheet(true) }}><Link2 size={20} /> Member link</MenuItem>
           )}
@@ -583,6 +594,10 @@ function SectionTitle({ id, title, detail, warn = false }: SectionTitleProps) {
     </div>
   )
 }
+
+const ProBadge = () => (
+  <span className="ml-auto rounded-full bg-(--t-accent) px-2 py-0.5 text-[12px] font-bold text-(--t-accent-on)">Pro</span>
+)
 
 interface MenuItemProps { onClick: () => void; danger?: boolean; children: ReactNode }
 

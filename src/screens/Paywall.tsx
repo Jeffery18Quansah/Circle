@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Check, X } from 'lucide-react'
 import { buyPro, getPrices, proTestMode, useProUntil, waitForPayment, type Plan, type Prices } from '../lib/pro'
 import { supabase, useAccount } from '../lib/cloud'
+import { useSmsAvailable } from '../lib/auto-sms'
 import { formatMoney } from '../lib/rounds'
 import { BRAND } from '../lib/theme'
 import { success } from '../lib/device'
@@ -14,12 +15,14 @@ const BENEFITS = [
   ['Unlimited circles', 'Free runs one circle at a time.'],
   ['Member statements', 'Send anyone their own record.'],
 ] as const
+const SMS_BENEFIT = ['Automatic text reminders', 'Circle texts people who still owe, so you don\'t have to.'] as const
 
 export default function Paywall() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const proUntil = useProUntil()
   const account = useAccount()
+  const smsAvailable = useSmsAvailable()
   const [plan, setPlan] = useState<Plan>('yearly')
   const [prices, setPrices] = useState<Prices | null | undefined>(undefined) // undefined = loading
   const [buying, setBuying] = useState(false)
@@ -95,7 +98,7 @@ export default function Paywall() {
 
       <div className="pb-safe flex flex-1 flex-col px-5 pt-10">
         <ul className="space-y-5">
-          {BENEFITS.map(([title, body]) => (
+          {[...BENEFITS, ...(smsAvailable ? [SMS_BENEFIT] : [])].map(([title, body]) => (
             <li key={title} className="flex gap-3">
               <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-(--t) text-(--t-on)">
                 <Check size={14} strokeWidth={3.5} />

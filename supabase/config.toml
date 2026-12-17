@@ -2,11 +2,14 @@
 project_id = "circle"
 
 # The functions check the caller themselves: paystack-start and paystack-check read the signed-in account,
-# and paystack-webhook checks Paystack's signature.
+# paystack-webhook checks Paystack's signature, and sms-send checks the schedule's token.
 [functions.paystack-start]
 verify_jwt = false
 
 [functions.paystack-check]
+verify_jwt = false
+
+[functions.sms-send]
 verify_jwt = false
 
 [functions.paystack-webhook]

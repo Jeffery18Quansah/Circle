@@ -476,14 +476,14 @@ function MemberLinkBody({
 
 interface LanguageSheetProps { open: boolean; onClose: () => void; snapshot: Snapshot }
 
-/** Picks the language of this circle's WhatsApp reminders, with an example to check first. */
+/** Picks the language of the reminders an organizer sends by hand, with an example to check first. */
 export function LanguageSheet({ open, onClose, snapshot: s }: LanguageSheetProps) {
   const chosen = s.circle.language ?? 'en'
   const example = s.unpaid[0] ?? s.members[0]
   return (
     <Sheet open={open} onClose={onClose} label="Reminder language">
       <h2 className="font-display text-[24px] font-bold">Reminder language</h2>
-      <p className="mt-1 text-[15px] text-ink-soft">For this circle's WhatsApp reminders. The app stays in English.</p>
+      <p className="mt-1 text-[15px] text-ink-soft">For the reminders you send yourself. The app stays in English.</p>
       <div className="mt-4 flex flex-wrap gap-2" role="radiogroup" aria-label="Language">
         {LANGUAGES.map((l) => (
           <button
