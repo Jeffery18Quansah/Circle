@@ -34,11 +34,12 @@ export async function sendPushToSubs(
   db: SupabaseClient,
   subs: PushSub[],
   message: PushMessage,
-): Promise<{ sent: number; failed: number; codes: number[] }> {
+): Promise<{ sent: number; failed: number; codes: number[]; errors: string[] }> {
   const payload = JSON.stringify(message)
   let sent = 0
   let failed = 0
   const codes: number[] = [] // the push service's answer for each failure, when it gave one
+  const errors: string[] = [] // what went wrong, in a few words, for the test notification
 
   await Promise.all(subs.map(async (sub) => {
     try {
@@ -50,6 +51,8 @@ export async function sendPushToSubs(
     } catch (err) {
       const status = (err as { statusCode?: number })?.statusCode
       if (status) codes.push(status)
+      const e = err as { body?: string; message?: string }
+      errors.push([status, e.body || e.message].filter(Boolean).join(' ').slice(0, 200))
       if (status === 404 || status === 410) {
         // Subscription expired or revoked: clean it up so future runs don't retry it.
         await db.from('push_subscriptions').delete().eq('id', sub.id)
@@ -60,5 +63,5 @@ export async function sendPushToSubs(
     }
   }))
 
-  return { sent, failed, codes }
+  return { sent, failed, codes, errors }
 }
