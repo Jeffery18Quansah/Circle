@@ -272,7 +272,7 @@ function CirclePage({ data, token, onReported }: CirclePageProps) {
         <div className="space-y-2 px-4 pb-4 text-[15px] leading-relaxed text-ink-soft">
           <p>This is your susu’s record, kept by your organizer with Circle. Each round everyone pays in, and one person collects the whole pot, in the order shown above.</p>
           <p>Here you can see who has paid this round, whose turn it is to collect, and every change your organizer makes. Only your organizer can change it.</p>
-          <p>Paid already? Tap your name and tell your organizer. They’ll confirm it, and it will show here.</p>
+          {!complete && <p>Paid already? Tap your name and tell your organizer. They’ll confirm it, and it will show here.</p>}
         </div>
       </details>
 

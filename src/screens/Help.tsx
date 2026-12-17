@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, ChevronDown, CircleCheck, HandCoins, ListOrdered, Plus, UserPlus, type LucideIcon } from 'lucide-react'
 import { BRAND } from '../lib/theme'
 import { goBack } from '../lib/nav'
+import { pushConfigured } from '../lib/push'
 import { PatternBand } from '../components/Art'
 import { IconButton, PageTitle } from '../components/ui'
 
@@ -61,10 +62,10 @@ const TOPICS: { title: string; body: ReactNode }[] = [
     title: 'Where your records are kept',
     body: <>Your circles are saved on this phone and work without a connection. <b>Sign in</b> under Settings to also save them online, so they’re safe if you lose your phone and you can use another one. You can also save a <b>Backup</b> file and keep it somewhere safe, like your own WhatsApp chat.</>,
   },
-  {
+  ...(!pushConfigured ? [] : [{
     title: 'Notifications',
     body: <>Sign in, then go to <b>Settings › Notifications</b> to get alerts when a collection is coming, when a member says they’ve paid, and when a round is ready to pay out. On an iPhone, add Circle to your home screen first.</>,
-  },
+  }]),
   {
     title: 'Adding Circle to your home screen',
     body: <>Circle opens like an app from your home screen. On Android, open your browser’s menu and tap <b>Add to Home screen</b> or <b>Install app</b>. On an iPhone, tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>.</>,

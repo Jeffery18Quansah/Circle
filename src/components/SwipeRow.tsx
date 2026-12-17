@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { animate, motion, useInView, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
 import { ChevronsLeft, type LucideIcon } from 'lucide-react'
-import { tap } from '../lib/device'
+import { select, tap } from '../lib/device'
 
 const ACTION_WIDTH = 74
 const spring = { type: 'spring', stiffness: 500, damping: 42 } as const
@@ -29,6 +29,7 @@ export function SwipeRow({ actions, name, className = '', peek = false, children
   const width = actions.length * ACTION_WIDTH
 
   const settle = (to: boolean) => {
+    if (to && !open.current) select()
     open.current = to
     animate(x, to ? -width : 0, spring)
     if (to) markSwipeLearned()

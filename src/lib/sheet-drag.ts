@@ -1,4 +1,5 @@
 // Dragging a bottom sheet down to close it.
+import { select } from './device'
 import { useEffect, type RefObject } from 'react'
 import { animate, type MotionValue } from 'motion/react'
 
@@ -40,7 +41,10 @@ export function useSheetDrag(
       // Speed over the final 100 ms, so holding still before letting go isn't a flick.
       const from = trail.find((p) => time - p.at <= 100) ?? last
       const flicked = (last.y - from.y) / Math.max(time - from.at, 1) > FAST
-      if (!cancelled && distance > 0 && (distance > el.offsetHeight * FAR || flicked)) close()
+      if (!cancelled && distance > 0 && (distance > el.offsetHeight * FAR || flicked)) {
+        select()
+        close()
+      }
       else animate(y, 0, { type: 'spring', stiffness: 420, damping: 38 })
     }
 

@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Bell, ChevronRight, CircleHelp, CloudUpload, DatabaseBackup, Download, Sparkles, UserRound } from 'lucide-react'
+import { Bell, ChevronRight, CircleHelp, Vibrate, CloudUpload, DatabaseBackup, Download, Sparkles, UserRound } from 'lucide-react'
 import { lastBackupAt } from '../lib/backup'
 import { useProUntil } from '../lib/pro'
 import { install, useInstallWay } from '../lib/install'
 import { supabase, useAccount } from '../lib/cloud'
 import { pushConfigured } from '../lib/push'
 import { useMyName } from '../lib/profile'
+import { hapticsEnabled, setHapticsEnabled } from '../lib/device'
 import { NameSheet } from '../components/NameSheet'
 import { BRAND } from '../lib/theme'
 import { PatternBand } from '../components/Art'
@@ -23,6 +24,7 @@ export default function Settings() {
   const account = useAccount()
   const name = useMyName()
   const [naming, setNaming] = useState(false)
+  const [haptics, setHaptics] = useState(hapticsEnabled)
 
   return (
     <div className="pb-tabbar flex min-h-dvh flex-col">
@@ -91,6 +93,19 @@ export default function Settings() {
             </Link>
           </li>
         )}
+        <li className="border-b-2 border-page">
+          <button
+            role="switch" aria-checked={haptics}
+            onClick={() => { setHapticsEnabled(!haptics); setHaptics(!haptics) }}
+            className="block w-full text-left active:bg-line"
+          >
+            <Row icon={<Vibrate size={20} />} title="Vibration" detail="A light buzz when you tap, save or send">
+              <span className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${haptics ? 'bg-(--t)' : 'bg-line'}`} aria-hidden>
+                <span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-[left] ${haptics ? 'left-[22px]' : 'left-0.5'}`} />
+              </span>
+            </Row>
+          </button>
+        </li>
         <li className="border-b-2 border-page">
           <Link to="/backup" className="block active:bg-line">
             <Row

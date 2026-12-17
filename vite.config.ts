@@ -26,6 +26,9 @@ function requireSupabaseOnVercel(): Plugin {
       if (process.env.VERCEL_ENV !== 'production') return
       const env = loadEnv(mode, process.cwd(), 'VITE_')
       const missing = ['VITE_SUPABASE_URL', 'VITE_SUPABASE_PUBLISHABLE_KEY'].filter((name) => !env[name]?.trim())
+      if (!env.VITE_VAPID_PUBLIC_KEY?.trim()) {
+        console.warn('\n⚠ VITE_VAPID_PUBLIC_KEY is missing, so this build has no notifications. Add it in Vercel and redeploy.\n')
+      }
       if (missing.length) {
         throw new Error(`Missing ${missing.join(' and ')}. Add it in Vercel under Settings > Environment Variables, then redeploy.`)
       }

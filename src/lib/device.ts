@@ -34,9 +34,58 @@ export function pushBackHandler(handler: () => void) {
 
 // ---------- vibration ----------
 
-// Not supported on iPhones, where these do nothing.
-export const tap = () => { navigator.vibrate?.(10) }
-export const success = () => { navigator.vibrate?.([15, 60, 25]) }
+// Android vibrates through navigator.vibrate. iPhones have no such call, but Safari (iOS 18 and later)
+// gives a short tick when a switch is toggled, so a hidden one is flicked instead. That only works
+// straight after a tap, and gives the same tick each time; elsewhere it does nothing.
+
+const HAPTICS_KEY = 'circle.haptics'
+let hapticsOn = (() => { try { return localStorage.getItem(HAPTICS_KEY) !== 'off' } catch { return true } })()
+export const hapticsEnabled = () => hapticsOn
+export function setHapticsEnabled(on: boolean) {
+  hapticsOn = on
+  try { localStorage.setItem(HAPTICS_KEY, on ? 'on' : 'off') } catch { /* storage unavailable */ }
+  if (on) tap()
+}
+
+let iPhoneSwitch: HTMLLabelElement | null = null
+function tick(count: number) {
+  if (!iPhoneSwitch) {
+    const input = document.createElement('input')
+    input.type = 'checkbox'
+    input.setAttribute('switch', '')
+    input.id = 'haptic-switch'
+    input.tabIndex = -1
+    input.setAttribute('aria-hidden', 'true')
+    iPhoneSwitch = document.createElement('label')
+    iPhoneSwitch.htmlFor = input.id
+    iPhoneSwitch.setAttribute('aria-hidden', 'true')
+    iPhoneSwitch.style.cssText = 'position:fixed;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;left:-9px;top:0'
+    iPhoneSwitch.append(input)
+    document.body.append(iPhoneSwitch)
+  }
+  const flick = () => {
+    const focused = document.activeElement as HTMLElement | null
+    iPhoneSwitch?.click()
+    focused?.focus?.({ preventScroll: true }) // never take focus from what the person was using
+  }
+  flick() // the first one has to run inside the tap itself
+  for (let i = 1; i < count; i++) setTimeout(flick, i * 90)
+}
+
+function buzz(pattern: number | number[], ticks: number) {
+  if (!hapticsOn) return
+  if (typeof navigator.vibrate === 'function') navigator.vibrate(pattern)
+  else tick(ticks)
+}
+
+/** A light tick, for a tap that changes something. */
+export const tap = () => buzz(10, 1)
+/** Even lighter, for moving between choices (tabs, swipe actions opening). */
+export const select = () => buzz(6, 1)
+/** Something worked: saved, sent, paid out. */
+export const success = () => buzz([15, 60, 25], 2)
+/** Something went wrong, or needs care. */
+export const warn = () => buzz([30, 50, 30, 50, 30], 3)
 
 // ---------- sharing and files ----------
 

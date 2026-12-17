@@ -94,11 +94,16 @@ sw.addEventListener('notificationclick', (event) => {
   const targetUrl = new URL(event.notification.data?.url || '/', sw.location.origin).href
 
   event.waitUntil((async () => {
+    // Reuse a window that's showing the app, never a member page someone has open.
     const windows = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true })
-    for (const client of windows) {
-      if (new URL(client.url).origin === sw.location.origin) {
-        if (client.navigate) await client.navigate(targetUrl).catch(() => {})
-        await client.focus()
+    const app = windows.find((client) => {
+      const url = new URL(client.url)
+      return url.origin === sw.location.origin && !/^\/(v\/|view\.html)/.test(url.pathname)
+    })
+    if (app?.navigate) {
+      const moved = await app.navigate(targetUrl).catch(() => null)
+      if (moved) {
+        await moved.focus()
         return
       }
     }
