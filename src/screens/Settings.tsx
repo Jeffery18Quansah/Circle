@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Bell, ChevronRight, CloudUpload, DatabaseBackup, Download, Sparkles, UserRound } from 'lucide-react'
+import { Bell, ChevronRight, CircleHelp, CloudUpload, DatabaseBackup, Download, Sparkles, UserRound } from 'lucide-react'
 import { lastBackupAt } from '../lib/backup'
 import { useProUntil } from '../lib/pro'
 import { install, useInstallWay } from '../lib/install'
@@ -91,7 +91,7 @@ export default function Settings() {
             </Link>
           </li>
         )}
-        <li>
+        <li className="border-b-2 border-page">
           <Link to="/backup" className="block active:bg-line">
             <Row
               icon={<DatabaseBackup size={20} />}
@@ -99,6 +99,13 @@ export default function Settings() {
               detail={lastSaved ? `Last saved ${formatDate(lastSaved)}` : 'Not backed up yet'}
               warn={!lastSaved}
             >
+              <ChevronRight size={20} className="text-ink-faint" aria-hidden />
+            </Row>
+          </Link>
+        </li>
+        <li>
+          <Link to="/help" className="block active:bg-line">
+            <Row icon={<CircleHelp size={20} />} title="How Circle works" detail="The basics, and every feature explained">
               <ChevronRight size={20} className="text-ink-faint" aria-hidden />
             </Row>
           </Link>

@@ -9,6 +9,7 @@ import Paywall from './screens/Paywall'
 import BackupScreen from './screens/Backup'
 import Account from './screens/Account'
 import Notifications from './screens/Notifications'
+import Help from './screens/Help'
 import { TabLayout } from './components/TabBar'
 import { InstallPrompt } from './components/InstallPrompt'
 import { UpdateBanner } from './components/UpdateBanner'
@@ -34,6 +35,7 @@ export default function App() {
           <Route path="/backup" element={<BackupScreen />} />
           <Route path="/account" element={<Account />} />
           <Route path="/notifications" element={<Notifications />} />
+          <Route path="/help" element={<Help />} />
         </Routes>
       </main>
     </HashRouter>

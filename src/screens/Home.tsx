@@ -210,6 +210,9 @@ function Empty({ onCreate }: { onCreate: () => void }) {
             Try a sample circle
           </Button>
         )}
+        <Link to="/help" className="py-2 text-center text-[15px] font-semibold text-(--t-text)">
+          How Circle works
+        </Link>
         <Link to="/backup" className="py-2 text-center text-[15px] font-semibold text-ink-soft">
           Restore from a backup
         </Link>
