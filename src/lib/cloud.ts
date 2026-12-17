@@ -57,11 +57,21 @@ export async function verifyCode(email: string, code: string) {
   if (error) throw new Error("That code didn't work. Check it, or send a new one.")
 }
 
+// Work that must happen while still signed in, e.g. lib/push.ts unlinking this phone from the account.
+const beforeSignOut = new Set<() => Promise<void>>()
+
+/** Runs `task` just before signing out. Failures (e.g. offline) never block signing out. */
+export function onBeforeSignOut(task: () => Promise<void>) {
+  beforeSignOut.add(task)
+  return () => { beforeSignOut.delete(task) }
+}
+
 /**
  * Signs out on this phone only (other phones stay signed in), and works offline.
  * Circles stay on this phone; lib/sync.ts forgets what it had sent for this account.
  */
 export async function signOut() {
   if (!supabase) return
+  await Promise.all([...beforeSignOut].map((task) => task().catch(() => { /* offline: sign out anyway */ })))
   await supabase.auth.signOut({ scope: 'local' })
 }

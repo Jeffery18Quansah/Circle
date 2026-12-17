@@ -8,7 +8,9 @@ import EditCircle from './screens/EditCircle'
 import Paywall from './screens/Paywall'
 import BackupScreen from './screens/Backup'
 import Account from './screens/Account'
+import Notifications from './screens/Notifications'
 import { TabLayout } from './components/TabBar'
+import { InstallPrompt } from './components/InstallPrompt'
 import { UpdateBanner } from './components/UpdateBanner'
 
 // HashRouter needs no server setup, and leaves /v/... free for the member page.
@@ -16,6 +18,7 @@ export default function App() {
   return (
     <HashRouter>
       <UpdateBanner />
+      <InstallPrompt />
       <main className="mx-auto max-w-md">
         <Routes>
           {/* The three main screens share the bottom tab bar. */}
@@ -30,6 +33,7 @@ export default function App() {
           <Route path="/pro" element={<Paywall />} />
           <Route path="/backup" element={<BackupScreen />} />
           <Route path="/account" element={<Account />} />
+          <Route path="/notifications" element={<Notifications />} />
         </Routes>
       </main>
     </HashRouter>
