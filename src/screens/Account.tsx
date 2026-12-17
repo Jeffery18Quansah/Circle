@@ -5,7 +5,7 @@ import { sendCode, signOut, supabase, useAccount, verifyCode } from '../lib/clou
 import { requestSync, useSyncState, type SyncState } from '../lib/sync'
 import { BRAND } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import { success } from '../lib/native'
+import { success } from '../lib/device'
 import { PatternBand } from '../components/Art'
 import { Button, Field, IconButton, PageTitle, Sheet, inputClass } from '../components/ui'
 

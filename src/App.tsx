@@ -10,7 +10,7 @@ import BackupScreen from './screens/Backup'
 import Account from './screens/Account'
 import { TabLayout } from './components/TabBar'
 
-// HashRouter works inside Capacitor's webview without server config.
+// HashRouter needs no server setup, and leaves /v/... free for the member page.
 export default function App() {
   return (
     <HashRouter>

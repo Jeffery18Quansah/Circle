@@ -9,7 +9,7 @@ import {
 import { useAccount } from '../lib/cloud'
 import { BRAND } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import { rescheduleAllReminders, saveTextFile, success } from '../lib/native'
+import { saveTextFile, success } from '../lib/device'
 import { PatternBand } from '../components/Art'
 import { Button, IconButton, PageTitle, Sheet, Toast, useToast } from '../components/ui'
 
@@ -36,8 +36,7 @@ export default function BackupScreen() {
     setError(null)
     createBackup()
       .then((backup) => saveTextFile(backupFileName(), JSON.stringify(backup, null, 2)))
-      .then((saved) => {
-        if (!saved) return
+      .then(() => {
         rememberBackupSaved()
         setLastSaved(Date.now())
         success()
@@ -60,7 +59,6 @@ export default function BackupScreen() {
     const backup = pending
     setRestoring(true)
     restoreBackup(backup)
-      .then(() => rescheduleAllReminders())
       .then(() => {
         setPending(null)
         success()

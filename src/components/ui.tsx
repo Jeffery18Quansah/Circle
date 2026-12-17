@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check } from 'lucide-react'
-import { pushBackHandler, tap } from '../lib/native'
+import { pushBackHandler, tap } from '../lib/device'
 
 // Buttons and inputs read the active theme from CSS variables (--t, --t-on …),
 // so they take on whichever circle's colours they sit inside.

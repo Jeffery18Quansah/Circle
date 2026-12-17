@@ -1,7 +1,7 @@
 import { MessageCircle } from 'lucide-react'
 import type { Member } from '../lib/db'
 import { personalReminderText, whatsappNumber, type Snapshot } from '../lib/circle'
-import { openWhatsApp, tap } from '../lib/native'
+import { openWhatsApp, tap } from '../lib/device'
 import { IconButton } from './ui'
 
 interface WhatsAppButtonProps { snapshot: Snapshot; member: Member }

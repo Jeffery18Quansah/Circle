@@ -9,7 +9,7 @@ import {
 import type { FeeType, Frequency } from '../lib/db'
 import { db } from '../lib/db'
 import { THEMES, getTheme, themeVars } from '../lib/theme'
-import { scheduleRoundReminder, success, tap } from '../lib/native'
+import { success, tap } from '../lib/device'
 import { FREE_CIRCLE_LIMIT, countsTowardLimit, usePro } from '../lib/pro'
 import { goBack } from '../lib/nav'
 import { BeadPath, Calabash, PatternBand, Trio } from '../components/Art'
@@ -82,9 +82,6 @@ export default function NewCircle() {
       name, amount: amt, currency, frequency, startDate, color: themeKey, ...feeToSave(feeType, feeValue),
       members: members.filter((m) => held.has(m.id)).map((m) => ({ name: m.name, phone: m.phone, turns: held.get(m.id) })),
     })
-    const c = await db.circles.get(id)
-    const first = turns[0]?.holders.map((h) => members.find((m) => m.id === h)?.name.split(/\s+/)[0]).join(' & ')
-    if (c && first) await scheduleRoundReminder(c, 0, turns.length, first)
     success()
     navigate(`/c/${id}`, { replace: true })
   }

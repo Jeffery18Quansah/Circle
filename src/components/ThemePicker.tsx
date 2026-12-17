@@ -1,5 +1,5 @@
 import { THEMES, themeByKey } from '../lib/theme'
-import { tap } from '../lib/native'
+import { tap } from '../lib/device'
 import { Swatch } from './Art'
 
 interface Props {

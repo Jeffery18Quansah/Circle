@@ -6,7 +6,7 @@ import {
   round2, togglePayment, type Due, type Snapshot,
 } from '../lib/circle'
 import { BRAND, getTheme, themeVars } from '../lib/theme'
-import { shareText, tap } from '../lib/native'
+import { shareText, tap } from '../lib/device'
 import { Calabash, PatternBand } from '../components/Art'
 import { WhatsAppButton } from '../components/WhatsAppButton'
 import { MarkPaidButton, PageTitle, Toast, useToast } from '../components/ui'

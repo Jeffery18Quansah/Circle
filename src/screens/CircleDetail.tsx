@@ -19,9 +19,7 @@ import { getMemberLink, memberLinksAvailable } from '../lib/share-links'
 import { useAccount } from '../lib/cloud'
 import { getTheme, themeVars } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import {
-  cancelCircleReminders, cancelRoundReminder, saveTextFile, scheduleRoundReminder, shareText, success, tap,
-} from '../lib/native'
+import { saveTextFile, shareText, success, tap } from '../lib/device'
 import { Ring } from '../components/Ring'
 import { Calabash, PatternBand } from '../components/Art'
 import { WhatsAppButton } from '../components/WhatsAppButton'
@@ -121,8 +119,7 @@ export default function CircleDetail() {
 
   const exportSpreadsheet = () => {
     saveTextFile(spreadsheetFileName(circle.name), circleSpreadsheet(snapshot), 'text/csv')
-      .then((saved) => { if (saved) toast.show('Spreadsheet saved') })
-      .catch(() => toast.show("Couldn't save the spreadsheet"))
+    toast.show('Spreadsheet saved')
   }
 
   const doPayout = async (markEveryonePaid: boolean) => {
@@ -133,13 +130,10 @@ export default function CircleDetail() {
     success()
     const paidRound = circle.currentRound
     const changed = markEveryonePaid ? await markAllPaid(circle, paidRound, members) : []
-    const finished = await payOut(circle)
-    const nextTurn = ledger.turns[paidRound + 1]
-    if (!finished && nextTurn) await scheduleRoundReminder(circle, paidRound + 1, n, turnName(nextTurn, firstName))
+    await payOut(circle)
     toast.show(`Paid out to ${recipientName}`, async () => {
       await undoPayOut(circle.id, paidRound)
       await undoMarkAllPaid(circle, paidRound, changed)
-      await cancelRoundReminder(circle.id, paidRound + 1)
     })
     setPaying(false)
   }
@@ -161,8 +155,6 @@ export default function CircleDetail() {
       return
     }
     const nextId = await startNextCycle(snapshot)
-    const next = await db.circles.get(nextId)
-    if (next && ledger.turns[0]) await scheduleRoundReminder(next, 0, n, turnName(ledger.turns[0], firstName))
     setStarting(false)
     navigate(`/c/${nextId}`, { replace: true })
   }
@@ -479,7 +471,6 @@ export default function CircleDetail() {
           <Button
             variant="danger"
             onClick={async () => {
-              await cancelCircleReminders(circle.id, n)
               await deleteCircle(circle.id)
               navigate('/', { replace: true })
             }}

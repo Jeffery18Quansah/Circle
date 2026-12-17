@@ -7,7 +7,7 @@ import {
 } from '../lib/circle'
 import { getTheme, themeVars } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import { cancelRoundReminder, pushBackHandler, scheduleRoundReminder, success, tap } from '../lib/native'
+import { pushBackHandler, success, tap } from '../lib/device'
 import { PatternBand } from '../components/Art'
 import { ThemePicker } from '../components/ThemePicker'
 import { FeeField, feeToSave } from '../components/FeeField'
@@ -124,15 +124,7 @@ export default function EditCircle() {
     setError(null)
     const fee = feeToSave(feeType, feeValue)
     updateCircle(circle, { name, amount: amt, color: themeKey, ...fee, people, turns: turns.map((t) => t.holders) })
-      .then(async () => {
-        // The reminder text names the recipient and the pot, which may have changed.
-        const next = turns[circle.currentRound]
-        if (!complete && next) {
-          const updated = { ...circle, name, amount: amt }
-          const names = next.holders.map((h) => firstName(people.find((p) => p.id === h)?.name ?? '')).join(' & ')
-          await cancelRoundReminder(circle.id, circle.currentRound)
-          await scheduleRoundReminder(updated, circle.currentRound, turns.length, names)
-        }
+      .then(() => {
         success()
         goBack(navigate, `/c/${circle.id}`)
       })

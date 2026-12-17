@@ -9,7 +9,7 @@ import {
   shareCaption, statementText, swapTurns, takesPartIn, turnName, type Snapshot,
 } from '../lib/circle'
 import { compressImage } from '../lib/photo'
-import { shareText } from '../lib/native'
+import { shareText } from '../lib/device'
 import { CalabashShape, Coin } from '../components/Art'
 import { Button, Field, IconButton, Sheet, inputClass } from '../components/ui'
 
