@@ -15,7 +15,7 @@ const BENEFITS = [
   ['Unlimited circles', 'Free runs one circle at a time.'],
   ['Member statements', 'Send anyone their own record.'],
 ] as const
-const SMS_BENEFIT = ['Automatic text reminders', 'Circle texts people who still owe, so you don\'t have to.'] as const
+const SMS_BENEFIT = ['SMS reminders', 'Text anyone who owes in one tap, or let Circle do it for you.'] as const
 
 export default function Paywall() {
   const navigate = useNavigate()

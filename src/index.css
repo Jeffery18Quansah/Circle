@@ -54,7 +54,8 @@ body {
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
 }
-:focus-visible { outline: 2.5px solid currentColor; outline-offset: 2px; border-radius: 10px; }
+/* Not on sheets, which take focus when they open. */
+:focus-visible:not([role="dialog"]) { outline: 2.5px solid currentColor; outline-offset: 2px; border-radius: 10px; }
 .tnum { font-variant-numeric: tabular-nums; }
 .pt-safe { padding-top: max(env(safe-area-inset-top), 16px); }
 .pb-safe { padding-bottom: max(env(safe-area-inset-bottom), 16px); }

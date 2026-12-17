@@ -184,6 +184,46 @@ function planSms(circle, everyone, payments, organizer, waiting = /* @__PURE__ *
 	return planned;
 }
 /**
+* The text for one person when the organizer taps Send SMS: everything they owe, however far off the date is.
+* Or why there isn't one.
+*/
+function remindSms(circle, everyone, payments, organizer, memberId) {
+	const m = everyone.find((x) => x.id === memberId);
+	if (!m) return "not_owing";
+	const ledger = buildLedger(circle, everyone, payments);
+	const now = Math.max(ledger.thisRound.find((d) => d.member.id === m.id)?.balance ?? 0, 0);
+	const missed = ledger.owed.filter((o) => o.member.id === m.id);
+	const earlier = round2(missed.reduce((sum, o) => sum + o.balance, 0));
+	if (now + earlier <= 0) return "not_owing";
+	const to = smsNumber(m.phone, circle.currency);
+	if (!to) return "no_number";
+	const round = now > 0 ? circle.currentRound : Math.max(...missed.map((o) => o.round));
+	const due = dueDate(circle, round);
+	const message = {
+		name: m.name,
+		organizer,
+		circle: circle.name,
+		currency: circle.currency
+	};
+	return {
+		to,
+		text: daysUntil(due) < 0 ? smsText({
+			...message,
+			amount: round2(now + earlier)
+		}) : now > 0 ? smsText({
+			...message,
+			amount: now,
+			due,
+			earlier
+		}) : smsText({
+			...message,
+			amount: earlier,
+			due
+		}),
+		round
+	};
+}
+/**
 * Always fits one 160-character text. Letters like ɛ and signs like ₵ would cut that to 70 and double the price,
 * so this is English in plain letters, with "GHS" for the currency.
 */
@@ -238,4 +278,4 @@ const LETTERS = {
 function plain(text, max) {
 	return text.replace(/[ɛƐɔƆŋŊƒƑɖƉɣƔʋƲ]/g, (l) => LETTERS[l]).normalize("NFD").replace(/[^A-Za-z0-9 '&-]/g, "").replace(/\s+/g, " ").trim().slice(0, max).trim();
 }
-export { planSms, smsNumber, smsText };
+export { planSms, remindSms, smsNumber, smsText };

@@ -35,11 +35,13 @@ Offline use and the install button only work in a real build: `npm run build`, t
 | `src/lib/export.ts` | Spreadsheet (CSV) export of one circle |
 | `src/lib/photo.ts` | Shrinks receipt photos before saving |
 | `src/lib/pro.ts` | Free limit and Pro |
-| `src/lib/sms.ts` | Automatic texts: who gets one today, and the wording. Run `npm run build:functions` after changing it |
+| `src/lib/sms.ts` | SMS reminders: who gets an automatic one today, and the wording. Run `npm run build:functions` after changing it |
 | `src/lib/auto-sms.ts` | Turning automatic texts on for a circle |
 | `supabase/functions/` | Server code for Paystack payments and automatic texts |
 | `src/components/Ring.tsx` | The ring of member beads |
-| `src/components/RemindButton.tsx` | Reminds one person by WhatsApp or text |
+| `src/components/RemindButton.tsx` | Reminds one person by SMS or WhatsApp, or asks who to remind |
+| `src/components/SwipeRow.tsx` | Cards that swipe left for quick actions, and the hint about it |
+| `src/lib/sheet-drag.ts` | Dragging a bottom sheet down to close it |
 | `public/circle-*.svg` | Logo files. The in-app logo is the `Logo` component in `src/components/ui.tsx` |
 | `src/screens/` | Tabs: Home, Unpaid, Settings. Others: New circle, Circle detail (+ its sheets), Edit circle, Paywall, Backup |
 | `src/components/TabBar.tsx` | Bottom tab bar and the layout for the three main screens |
@@ -109,13 +111,18 @@ Prices are in the `pro_prices` table, in pesewas (2000 = GH₵20). Change one in
 
 Without Supabase, "Get Pro" in `npm run dev` just switches Pro on for 30 days, for testing.
 
-## Automatic texts (Africa's Talking)
+## SMS reminders (Africa's Talking)
+
+With Pro, **Remind > Send SMS** texts one person, or everyone who owes, straight away (`sms-remind`). The server writes
+the text from the online copy, and won't text the same person twice within an hour. It shares the monthly limit with:
+
+### Automatic SMS
 
 Organizers with Pro can have Circle text people who still owe: once the day before collection (or on the day), and
 once if they're late. Members with a waiting "I've paid" report aren't texted. Only Ghana mobile numbers get texts, each organizer has a
 monthly limit, and the same reminder never goes out twice. Members' numbers are sent to Africa's Talking to do this.
 
-1. Run migration `0007`, then deploy the functions: `npx supabase functions deploy`.
+1. Run migrations `0007` and `0010`, then deploy the functions: `npx supabase functions deploy`.
 2. In Supabase, under **Edge Functions > Secrets**, add:
 
    | Name | Testing | Live |

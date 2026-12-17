@@ -1,19 +1,25 @@
+import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link } from 'react-router-dom'
-import { BellRing, ChevronRight } from 'lucide-react'
+import { BellRing, Check, ChevronRight, Coins } from 'lucide-react'
 import {
-  daysUntil, dueDate, firstName, formatMoney, getPayment, loadAllSnapshots, relativeDue, reminderText, restorePayment,
+  daysUntil, dueDate, firstName, formatMoney, getPayment, loadAllSnapshots, markNotPaid, paymentId, relativeDue, reminderText, restorePayment,
   round2, splitOwed, togglePayment, type Due, type Snapshot,
 } from '../lib/circle'
 import { BRAND, getTheme, themeVars } from '../lib/theme'
+import { useAccount } from '../lib/cloud'
+import { missingLinkNote, useMemberLink, withMemberLink } from '../lib/share-links'
 import { shareText, tap } from '../lib/device'
 import { Calabash, PatternBand } from '../components/Art'
-import { RemindButton } from '../components/RemindButton'
+import { RemindButton, RemindSheet } from '../components/RemindButton'
+import { SwipeHint, SwipeRow, useSwipeHint } from '../components/SwipeRow'
 import { MarkPaidButton, PageTitle, Toast, useToast } from '../components/ui'
+import { PaymentSheet, ProofSheet, UnmarkSheet, hasProof, type PaymentTarget } from './CircleSheets'
 
 /** Everyone still owing, across all circles, soonest collection first. */
 export default function Unpaid() {
   const toast = useToast()
+  const swipeHint = useSwipeHint()
   const groups = useLiveQuery(async () => {
     const all = await loadAllSnapshots()
     return all
@@ -44,10 +50,13 @@ export default function Unpaid() {
         </div>
       ) : (
         <div className="space-y-6 px-5 pt-8">
-          {groups.map((s) => (
+          <SwipeHint what="a name" className="!-mb-2" />
+          {groups.map((s, i) => (
             <CircleGroup
               key={s.circle.id}
               snapshot={s}
+              peek={swipeHint && i === 0}
+              onSaved={(text) => toast.show(text)}
               onPaid={async (d) => {
                 tap()
                 const before = await getPayment(s.circle, d.round, d.member)
@@ -64,10 +73,21 @@ export default function Unpaid() {
   )
 }
 
-interface CircleGroupProps { snapshot: Snapshot; onPaid: (d: Due) => void }
+interface CircleGroupProps { snapshot: Snapshot; peek: boolean; onSaved: (message: string) => void; onPaid: (d: Due) => void }
 
-function CircleGroup({ snapshot: s, onPaid }: CircleGroupProps) {
+function CircleGroup({ snapshot: s, peek, onSaved, onPaid }: CircleGroupProps) {
   const c = s.circle
+  const account = useAccount()
+  const memberLink = useMemberLink(c.id)
+  const shareToGroup = () => {
+    shareText(withMemberLink(reminderText(s), memberLink))
+    const note = missingLinkNote(memberLink, account !== null)
+    if (note) onSaved(note)
+  }
+  const [remindFor, setRemindFor] = useState<Due['member'] | 'choose' | null>(null)
+  const [paymentFor, setPaymentFor] = useState<PaymentTarget | null>(null)
+  const [proofFor, setProofFor] = useState<PaymentTarget | null>(null)
+  const [unmarkFor, setUnmarkFor] = useState<PaymentTarget | null>(null)
   // People who have already collected come first: they're the ones most worth chasing.
   const { collected, waiting } = splitOwed(s.ledger, c.currentRound)
   const dues: Due[] = [...collected, ...waiting, ...s.ledger.thisRound.filter((d) => d.balance > 0)]
@@ -85,35 +105,69 @@ function CircleGroup({ snapshot: s, onPaid }: CircleGroupProps) {
       </div>
 
       <ul className="mt-2 overflow-hidden rounded-[22px] bg-surface">
-        {dues.map((d) => {
+        {dues.map((d, i) => {
           const due = dueDate(c, d.round)
           const late = daysUntil(due) < 0
           return (
-            <li key={`${d.round}:${d.member.id}`} className="flex min-h-15 items-center gap-2 border-b-2 border-page py-2 pl-4 pr-3 last:border-0">
-              <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-2">
-                  <span className="truncate text-[16px] font-medium">{d.member.name}</span>
-                  {collected.includes(d) && (
-                    <span className="shrink-0 rounded-full bg-late px-2 py-0.5 text-[12px] font-bold text-white dark:text-page">Collected</span>
-                  )}
+            <li key={`${d.round}:${d.member.id}`} className="border-b-2 border-page last:border-0">
+              <SwipeRow
+                name={d.member.name} peek={peek && i === 0}
+                className="flex min-h-15 items-center gap-2 bg-surface py-2 pl-4 pr-3"
+                actions={[
+                  { label: 'Remind', icon: BellRing, onClick: () => setRemindFor(d.member) },
+                  { label: 'Part pay', icon: Coins, onClick: () => setPaymentFor({ round: d.round, member: d.member }) },
+                  { label: 'Paid', icon: Check, onClick: () => onPaid(d), main: true },
+                ]}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className="truncate text-[16px] font-medium">{d.member.name}</span>
+                    {collected.includes(d) && (
+                      <span className="shrink-0 rounded-full bg-late px-2 py-0.5 text-[12px] font-bold text-white dark:text-page">Collected</span>
+                    )}
+                  </span>
+                  <span className={`block text-[13px] ${late ? 'font-semibold text-late' : 'text-ink-soft'}`}>
+                    Round {d.round + 1} · {formatMoney(d.balance, c.currency)}{d.paid > 0 && ' left'} · {relativeDue(due)}
+                  </span>
                 </span>
-                <span className={`block text-[13px] ${late ? 'font-semibold text-late' : 'text-ink-soft'}`}>
-                  Round {d.round + 1} · {formatMoney(d.balance, c.currency)}{d.paid > 0 && ' left'} · {relativeDue(due)}
-                </span>
-              </span>
-              <RemindButton snapshot={s} member={d.member} />
-              <MarkPaidButton name={d.member.name} round={d.round} onClick={() => onPaid(d)} />
+                <RemindButton snapshot={s} member={d.member} />
+                <MarkPaidButton name={d.member.name} round={d.round} onClick={() => onPaid(d)} />
+              </SwipeRow>
             </li>
           )
         })}
       </ul>
 
       <button
-        onClick={() => shareText(reminderText(s))}
+        onClick={() => setRemindFor('choose')}
         className="mt-2 flex h-11 items-center gap-2 rounded-full px-3 text-[15px] font-semibold text-ink active:bg-surface"
       >
         <BellRing size={17} className="text-(--t-text)" /> Remind {dues.length === 1 ? firstName(dues[0].member.name) : 'everyone'}
       </button>
+
+      <RemindSheet target={remindFor} onClose={() => setRemindFor(null)} snapshot={s} onGroup={shareToGroup} />
+      <PaymentSheet
+        target={paymentFor}
+        onClose={() => setPaymentFor(null)}
+        snapshot={s}
+        onProof={setProofFor}
+        onNotPaid={(t) => {
+          const row = s.payments.find((p) => p.id === paymentId(c.id, t.round, t.member.id))
+          if (hasProof(row)) setUnmarkFor(t)
+          else markNotPaid(c, t.round, t.member)
+        }}
+        onRemind={setRemindFor}
+        onSaved={onSaved}
+      />
+      <ProofSheet target={proofFor} onClose={() => setProofFor(null)} snapshot={s} />
+      <UnmarkSheet
+        target={unmarkFor}
+        onClose={() => setUnmarkFor(null)}
+        onConfirm={() => {
+          if (unmarkFor) markNotPaid(c, unmarkFor.round, unmarkFor.member)
+          setUnmarkFor(null)
+        }}
+      />
     </section>
   )
 }

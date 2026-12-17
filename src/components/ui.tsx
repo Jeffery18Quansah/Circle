@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { AnimatePresence, motion, useMotionValue } from 'motion/react'
 import { Check } from 'lucide-react'
 import { pushBackHandler, tap } from '../lib/device'
+import { useSheetDrag } from '../lib/sheet-drag'
 
 // Buttons and inputs read the active theme from CSS variables (--t, --t-on …),
 // so they take on whichever circle's colours they sit inside.
@@ -56,10 +57,14 @@ export function IconButton({ label, children, className = '', ...rest }: ButtonH
 
 interface SheetProps { open: boolean; onClose: () => void; label?: string; children: ReactNode }
 
+/** A panel that slides up from the bottom. Closes on Escape, back, a tap outside, or a drag down. */
 export function Sheet({ open, onClose, label, children }: SheetProps) {
   const panel = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
   useEffect(() => { closeRef.current = onClose })
+  const handle = useRef<HTMLDivElement>(null)
+  const y = useMotionValue<number | string>(0)
+  useSheetDrag(open, panel, handle, y, useCallback(() => closeRef.current(), []))
 
   // While open: Escape and Android back close it, and keyboard focus moves into it,
   // then returns to whatever opened it.
@@ -93,11 +98,14 @@ export function Sheet({ open, onClose, label, children }: SheetProps) {
             aria-modal="true"
             aria-label={label}
             tabIndex={-1}
-            className="pb-safe relative max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-[28px] bg-page px-6 pt-3 text-ink focus:outline-none"
+            className="pb-safe relative max-h-[88dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-[28px] bg-page px-6 text-ink focus:outline-none"
+            style={{ y }}
             initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
             transition={{ type: 'spring', stiffness: 420, damping: 38 }}
           >
-            <div className="mx-auto mb-5 h-1.5 w-10 rounded-full bg-line" />
+            <div ref={handle} className="-mx-6 cursor-grab pb-5 pt-3 active:cursor-grabbing" aria-hidden>
+              <div className="mx-auto h-1.5 w-10 rounded-full bg-line" />
+            </div>
             {children}
           </motion.div>
         </div>

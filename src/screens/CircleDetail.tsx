@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
-  ArrowLeft, ArrowUpDown, BellRing, Check, ChevronRight, FileSpreadsheet, FileText, History, Languages, Link2, MessageSquareText,
-  MoreHorizontal, Pencil, RotateCcw, Share2, Trash2, X,
+  ArrowLeft, ArrowUpDown, BellRing, Check, ChevronRight, Coins, FileSpreadsheet, FileText, History, Languages, Link2, MessageSquareText,
+  MoreHorizontal, Pencil, Receipt, RotateCcw, Share2, Trash2, X,
 } from 'lucide-react'
 import { db, type Member } from '../lib/db'
 import {
@@ -17,14 +17,15 @@ import { FREE_CIRCLE_LIMIT, countsTowardLimit, usePro } from '../lib/pro'
 import { circleSpreadsheet, spreadsheetFileName } from '../lib/export'
 import { confirmReport, dismissReport, useReports, type PaymentReport } from '../lib/reports'
 import { wordsFor } from '../lib/messages'
-import { getMemberLink, memberLinksAvailable } from '../lib/share-links'
+import { memberLinksAvailable, missingLinkNote, useMemberLink, withMemberLink } from '../lib/share-links'
 import { useAccount } from '../lib/cloud'
 import { getTheme, themeVars } from '../lib/theme'
 import { goBack } from '../lib/nav'
 import { saveTextFile, shareText, success, tap } from '../lib/device'
 import { Ring } from '../components/Ring'
 import { Calabash, PatternBand } from '../components/Art'
-import { RemindButton } from '../components/RemindButton'
+import { RemindButton, RemindSheet } from '../components/RemindButton'
+import { SwipeHint, SwipeRow, useSwipeHint, type SwipeAction } from '../components/SwipeRow'
 import { useSmsAvailable } from '../lib/auto-sms'
 import { AutoSmsSheet } from './AutoSmsSheet'
 import { Button, IconButton, MarkPaidButton, Sheet, Toast, useToast } from '../components/ui'
@@ -51,24 +52,20 @@ export default function CircleDetail() {
   const [linkSheet, setLinkSheet] = useState(false)
   const [languages, setLanguages] = useState(false)
   const [autoSms, setAutoSms] = useState(false)
+  const [remindFor, setRemindFor] = useState<Member | 'choose' | null>(null)
   const [answering, setAnswering] = useState<string | null>(null) // the report being saved
-  const [memberLink, setMemberLink] = useState<string | null>(null)
   const toast = useToast()
   const pro = usePro()
   const account = useAccount()
+  const memberLink = useMemberLink(id)
   const smsAvailable = useSmsAvailable()
   const allReports = useReports()
+  const swipeHint = useSwipeHint()
 
   const snapshot = useLiveQuery(async () => {
     const circle = await db.circles.get(id)
     return circle ? loadSnapshot(circle) : null
   }, [id])
-
-  // The member link is added to shared messages, so look it up once when signed in.
-  useEffect(() => {
-    if (!account || !memberLinksAvailable) return
-    getMemberLink(id).then(setMemberLink).catch(() => setMemberLink(null))
-  }, [account, id])
 
   if (snapshot === undefined) return null
   if (snapshot === null) {
@@ -156,6 +153,18 @@ export default function CircleDetail() {
     toast.show(`${firstName(o.member.name)} marked paid`, () => restorePayment(circle, o.round, o.member, before))
   }
 
+  /** What swiping someone's row offers: chasing while they owe, correcting once they've paid. */
+  const swipeActions = (r: number, member: Member, owes: boolean, markPaid: () => void): SwipeAction[] => owes
+    ? [
+        { label: 'Remind', icon: BellRing, onClick: () => setRemindFor(member) },
+        { label: 'Part pay', icon: Coins, onClick: () => setPaymentFor({ round: r, member }) },
+        { label: 'Paid', icon: Check, onClick: markPaid, main: true },
+      ]
+    : [
+        { label: 'Proof', icon: Receipt, onClick: () => setProofFor({ round: r, member }) },
+        { label: 'Not paid', icon: X, onClick: () => toggleFor(r, member) },
+      ]
+
   const answerReport = async (report: PaymentReport, member: Member | undefined, confirm: boolean) => {
     if (answering) return
     tap()
@@ -189,10 +198,15 @@ export default function CircleDetail() {
     navigate(`/c/${nextId}`, { replace: true })
   }
 
-  /** Adds the member link, when there is one, to a message for the group. */
-  const withLink = (text: string) => (account && memberLink ? `${text}\n\nSee who has paid: ${memberLink}` : text)
+  const shareToGroup = (text: string) => {
+    shareText(withMemberLink(text, memberLink))
+    const note = missingLinkNote(memberLink, account !== null)
+    if (note) toast.show(note)
+  }
+  const share = () => shareToGroup(roundSummaryText(snapshot))
 
-  const share = () => shareText(withLink(roundSummaryText(snapshot)))
+  const canAutoSms = smsAvailable && circle.status === 'active' && !circle.sample
+  const openAutoSms = () => { if (pro && account) setAutoSms(true); else navigate('/pro') }
 
   return (
     <div className="min-h-dvh pb-40" style={themeVars(theme)}>
@@ -302,15 +316,20 @@ export default function CircleDetail() {
           {risk && <p className="mt-1 text-[14px] text-ink-soft">Already had the pot, so chase these first.</p>}
           <ul className="mt-3 overflow-hidden rounded-[22px] bg-late-soft">
             {list.map((o) => (
-              <li key={`${o.round}:${o.member.id}`} className="flex min-h-15 items-center gap-2 border-b-2 border-page py-2 pl-4 pr-3 last:border-0">
-                <button className="min-w-0 flex-1 text-left" onClick={() => setPaymentFor({ round: o.round, member: o.member })}>
-                  <span className="block truncate text-[17px] font-medium">{o.member.name}</span>
-                  <span className="tnum block text-[13px] font-semibold text-late">
-                    Round {o.round + 1} · {money(o.balance)}{o.paid > 0 && ` left of ${money(o.due)}`}{o.fine > 0 && ' incl. fine'}
-                  </span>
-                </button>
-                <RemindButton snapshot={snapshot} member={o.member} />
-                <MarkPaidButton name={o.member.name} round={o.round} onClick={() => markLatePaid(o)} />
+              <li key={`${o.round}:${o.member.id}`} className="border-b-2 border-page last:border-0">
+                <SwipeRow
+                  name={o.member.name} actions={swipeActions(o.round, o.member, true, () => markLatePaid(o))}
+                  className="flex min-h-15 items-center gap-2 bg-late-soft py-2 pl-4 pr-3"
+                >
+                  <button className="min-w-0 flex-1 text-left" onClick={() => setPaymentFor({ round: o.round, member: o.member })}>
+                    <span className="block truncate text-[17px] font-medium">{o.member.name}</span>
+                    <span className="tnum block text-[13px] font-semibold text-late">
+                      Round {o.round + 1} · {money(o.balance)}{o.paid > 0 && ` left of ${money(o.due)}`}{o.fine > 0 && ' incl. fine'}
+                    </span>
+                  </button>
+                  <RemindButton snapshot={snapshot} member={o.member} />
+                  <MarkPaidButton name={o.member.name} round={o.round} onClick={() => markLatePaid(o)} />
+                </SwipeRow>
               </li>
             ))}
           </ul>
@@ -330,8 +349,9 @@ export default function CircleDetail() {
       ) : (
         <section className="mt-10 px-5" aria-labelledby="contrib">
           <SectionTitle id="contrib" title="This round" detail={`${paidIds.size} of ${members.length} paid`} />
+          <SwipeHint what="a name" className="mt-1" />
           <ul className="mt-3 overflow-hidden rounded-[22px] bg-surface">
-            {members.map((m) => {
+            {members.map((m, i) => {
               const d = ledger.due(m, circle.currentRound)
               const payment = rowFor(circle.currentRound, m.id)
               const paid = paidIds.has(m.id)
@@ -345,45 +365,50 @@ export default function CircleDetail() {
                 part && `${money(d.paid)} of ${money(d.due)} paid`,
               ].filter(Boolean).join(' · ')
               return (
-                <li key={m.id} className="flex items-center border-b-2 border-page pr-1 last:border-0">
-                  <button
-                    onClick={() => toggle(m.id)}
-                    aria-pressed={paid}
-                    className="flex min-h-15 min-w-0 flex-1 items-center gap-2.5 py-2.5 pl-3 pr-1 text-left transition active:bg-line"
+                <li key={m.id} className="border-b-2 border-page last:border-0">
+                  <SwipeRow
+                    name={m.name} actions={swipeActions(circle.currentRound, m, !paid, () => toggle(m.id))}
+                    peek={swipeHint && i === 0} className="flex items-center bg-surface pr-1"
                   >
-                    {/* The person collecting this round gets the accent mark. */}
-                    <span
-                      className={`-ml-1 h-8 w-1 shrink-0 rounded-full ${isRecipient ? 'bg-(--t-accent) ring-1 ring-(--t)' : 'bg-transparent'}`}
-                      aria-hidden
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[17px] font-medium">{m.name}</span>
-                      {caption && <span className="tnum block text-[13px] font-semibold text-ink-soft">{caption}</span>}
-                    </span>
-                    <motion.span
-                      layout
-                      className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-[14px] font-semibold ${
-                        paid ? 'bg-(--t) text-(--t-on)' : late ? 'bg-late-soft text-late' : part ? 'bg-(--t-soft) text-ink' : 'bg-page text-ink-soft'
-                      }`}
+                    <button
+                      onClick={() => toggle(m.id)}
+                      aria-pressed={paid}
+                      className="flex min-h-15 min-w-0 flex-1 items-center gap-2.5 py-2.5 pl-3 pr-1 text-left transition active:bg-line"
                     >
-                      {paid ? <><Check size={15} strokeWidth={3} /> Paid</> : late ? 'Late' : part ? 'Part' : 'Not yet'}
-                    </motion.span>
-                  </button>
-                  {/* Same-width slot on every row keeps the status badges lined up. */}
-                  <span className="grid size-11 shrink-0 place-items-center">
-                    {payment && d.paid > 0 ? (
-                      <ProofButton payment={payment} name={m.name} onClick={() => setProofFor({ round: circle.currentRound, member: m })} />
-                    ) : (
-                      <RemindButton snapshot={snapshot} member={m} />
-                    )}
-                  </span>
-                  <IconButton
-                    label={`Payment details for ${m.name}`}
-                    onClick={() => setPaymentFor({ round: circle.currentRound, member: m })}
-                    className="!w-9 shrink-0 text-ink-faint"
-                  >
-                    <MoreHorizontal size={20} />
-                  </IconButton>
+                      {/* The person collecting this round gets the accent mark. */}
+                      <span
+                        className={`-ml-1 h-8 w-1 shrink-0 rounded-full ${isRecipient ? 'bg-(--t-accent) ring-1 ring-(--t)' : 'bg-transparent'}`}
+                        aria-hidden
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[17px] font-medium">{m.name}</span>
+                        {caption && <span className="tnum block text-[13px] font-semibold text-ink-soft">{caption}</span>}
+                      </span>
+                      <motion.span
+                        layout
+                        className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-[14px] font-semibold ${
+                          paid ? 'bg-(--t) text-(--t-on)' : late ? 'bg-late-soft text-late' : part ? 'bg-(--t-soft) text-ink' : 'bg-page text-ink-soft'
+                        }`}
+                      >
+                        {paid ? <><Check size={15} strokeWidth={3} /> Paid</> : late ? 'Late' : part ? 'Part' : 'Not yet'}
+                      </motion.span>
+                    </button>
+                    {/* Same-width slot on every row keeps the status badges lined up. */}
+                    <span className="grid size-11 shrink-0 place-items-center">
+                      {payment && d.paid > 0 ? (
+                        <ProofButton payment={payment} name={m.name} onClick={() => setProofFor({ round: circle.currentRound, member: m })} />
+                      ) : (
+                        <RemindButton snapshot={snapshot} member={m} />
+                      )}
+                    </span>
+                    <IconButton
+                      label={`Payment details for ${m.name}`}
+                      onClick={() => setPaymentFor({ round: circle.currentRound, member: m })}
+                      className="!w-9 shrink-0 text-ink-faint"
+                    >
+                      <MoreHorizontal size={20} />
+                    </IconButton>
+                  </SwipeRow>
                 </li>
               )
             })}
@@ -396,6 +421,17 @@ export default function CircleDetail() {
               </button>
             )}
           </div>
+          {canAutoSms && (
+            <button onClick={openAutoSms} className="mt-3 flex min-h-15 w-full items-center gap-3 rounded-[22px] bg-surface px-4 py-3 text-left active:bg-line">
+              <MessageSquareText size={20} className="shrink-0 text-(--t-text)" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[16px] font-semibold">Automatic SMS</span>
+                <span className="block text-[14px] text-ink-soft">Circle texts people who still owe</span>
+              </span>
+              {!pro && <ProBadge />}
+              <ChevronRight size={18} className="shrink-0 text-ink-faint" aria-hidden />
+            </button>
+          )}
         </section>
       )}
 
@@ -469,7 +505,7 @@ export default function CircleDetail() {
             </Button>
           ) : (
             <div className="flex gap-2">
-              <Button className="flex-1" onClick={() => shareText(withLink(reminderText(snapshot)))}>
+              <Button className="flex-1" onClick={() => setRemindFor('choose')}>
                 <BellRing size={18} /> Remind {unpaid.length}
               </Button>
               <Button variant="secondary" className="!px-5" onClick={markAll}>Mark all paid</Button>
@@ -497,7 +533,6 @@ export default function CircleDetail() {
         circleName={circle.name}
         signedIn={account !== null}
         onSignIn={() => { setLinkSheet(false); navigate('/account') }}
-        onLinkChange={setMemberLink}
       />
       <LanguageSheet open={languages} onClose={() => setLanguages(false)} snapshot={snapshot} />
       <AutoSmsSheet open={autoSms} onClose={() => setAutoSms(false)} snapshot={snapshot} />
@@ -514,7 +549,14 @@ export default function CircleDetail() {
         snapshot={snapshot}
         onProof={setProofFor}
         onNotPaid={(t) => (hasProof(rowFor(t.round, t.member.id)) ? setUnmarkFor(t) : markNotPaid(circle, t.round, t.member))}
+        onRemind={setRemindFor}
         onSaved={(text) => toast.show(text)}
+      />
+      <RemindSheet
+        target={remindFor}
+        onClose={() => setRemindFor(null)}
+        snapshot={snapshot}
+        onGroup={() => shareToGroup(reminderText(snapshot))}
       />
       {/* After RoundSheet, so these open on top of it. */}
       <ProofSheet target={proofFor} onClose={() => setProofFor(null)} snapshot={snapshot} />
@@ -534,9 +576,9 @@ export default function CircleDetail() {
             <FileText size={20} /> Statements
             {!pro && <ProBadge />}
           </MenuItem>
-          {smsAvailable && circle.status === 'active' && !circle.sample && (
-            <MenuItem onClick={() => { setMenu(false); if (pro && account) setAutoSms(true); else navigate('/pro') }}>
-              <MessageSquareText size={20} /> Automatic texts
+          {canAutoSms && (
+            <MenuItem onClick={() => { setMenu(false); openAutoSms() }}>
+              <MessageSquareText size={20} /> Automatic SMS
               {!pro && <ProBadge />}
             </MenuItem>
           )}
