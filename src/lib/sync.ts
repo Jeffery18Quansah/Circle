@@ -19,24 +19,25 @@ const TABLES = ['circles', 'members', 'payments', 'payouts', 'events', 'photos']
 type TableName = (typeof TABLES)[number]
 type Row = Record<string, unknown>
 
-/** Phone field → cloud column, for each table. Matches supabase/migrations/0001_cloud_copy.sql. */
+/** Phone field → cloud column, for each table. Matches supabase/migrations/0001_cloud_copy.sql, 0004 and 0005. */
 const COLUMNS: Record<TableName, [field: string, column: string][]> = {
   circles: [
     ['id', 'id'], ['name', 'name'], ['amount', 'amount'], ['currency', 'currency'], ['frequency', 'frequency'],
     ['startDate', 'start_date'], ['color', 'color'], ['currentRound', 'current_round'], ['status', 'status'],
-    ['sample', 'sample'], ['createdAt', 'created_at_ms'],
+    ['sample', 'sample'], ['createdAt', 'created_at_ms'], ['feeType', 'fee_type'], ['feeValue', 'fee_value'],
+    ['language', 'language'],
   ],
   members: [
     ['id', 'id'], ['circleId', 'circle_id'], ['name', 'name'], ['phone', 'phone'], ['position', 'position'],
-    ['joinedRound', 'joined_round'], ['leftRound', 'left_round'],
+    ['joinedRound', 'joined_round'], ['leftRound', 'left_round'], ['turns', 'turns'],
   ],
   payments: [
     ['id', 'id'], ['circleId', 'circle_id'], ['round', 'round'], ['memberId', 'member_id'], ['paidAt', 'paid_at_ms'],
-    ['amount', 'amount'], ['reference', 'reference'], ['hasPhoto', 'has_photo'],
+    ['amount', 'amount'], ['reference', 'reference'], ['hasPhoto', 'has_photo'], ['fine', 'fine'], ['fineNote', 'fine_note'],
   ],
   payouts: [
     ['id', 'id'], ['circleId', 'circle_id'], ['round', 'round'], ['memberId', 'member_id'], ['amount', 'amount'],
-    ['paidAt', 'paid_at_ms'],
+    ['paidAt', 'paid_at_ms'], ['fee', 'fee'],
   ],
   events: [['id', 'id'], ['circleId', 'circle_id'], ['at', 'at_ms'], ['kind', 'kind'], ['text', 'text']],
   photos: [['id', 'id'], ['circleId', 'circle_id'], ['dataUrl', 'data_url']],

@@ -1,6 +1,6 @@
 // Pure helpers for rounds, dates, money and names. No database code, so the member page
 // (src/view) can use them too. lib/circle.ts re-exports them for the organizer app.
-import type { Circle, Frequency, Member, Payment } from './db'
+import type { Circle, Frequency, Member } from './db'
 
 export const FREQUENCY_LABEL: Record<Frequency, string> = {
   weekly: 'Weekly',
@@ -92,18 +92,3 @@ export const isCurrentMember = (m: Member) => m.leftRound === undefined
 export const takesPartIn = (m: Member, round: number) =>
   (m.joinedRound ?? 0) <= round && (m.leftRound === undefined || round < m.leftRound)
 
-export interface Owed { member: Member; round: number }
-
-/** Contributions from finished rounds that were never marked paid (after an early payout). */
-export function owedFromEarlierRounds(
-  c: Pick<Circle, 'currentRound'>, everyone: Member[], payments: Pick<Payment, 'round' | 'memberId'>[],
-): Owed[] {
-  const paid = new Set(payments.map((p) => `${p.round}:${p.memberId}`))
-  const owed: Owed[] = []
-  for (let round = 0; round < c.currentRound; round++) {
-    for (const member of everyone) {
-      if (takesPartIn(member, round) && !paid.has(`${round}:${member.id}`)) owed.push({ member, round })
-    }
-  }
-  return owed
-}

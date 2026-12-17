@@ -1,58 +1,85 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Check, X } from 'lucide-react'
-import { getPrices, restorePro, startPro, storeAvailable, usePro, type Plan, type Prices } from '../lib/pro'
+import { buyPro, getPrices, proTestMode, useProUntil, waitForPayment, type Plan, type Prices } from '../lib/pro'
+import { supabase, useAccount } from '../lib/cloud'
+import { useSmsAvailable } from '../lib/auto-sms'
+import { formatMoney } from '../lib/rounds'
 import { BRAND } from '../lib/theme'
-import { rescheduleAllReminders, success } from '../lib/native'
+import { success } from '../lib/device'
 import { goBack } from '../lib/nav'
 import { ManyCircles, PatternBand } from '../components/Art'
 import { Button, IconButton } from '../components/ui'
 
 const BENEFITS = [
   ['Unlimited circles', 'Free runs one circle at a time.'],
-  ['Collection reminders', 'A nudge the day before each payout.'],
   ['Member statements', 'Send anyone their own record.'],
 ] as const
+const SMS_BENEFIT = ['Automatic text reminders', 'Circle texts people who still owe, so you don\'t have to.'] as const
 
 export default function Paywall() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
-  const pro = usePro()
+  const proUntil = useProUntil()
+  const account = useAccount()
+  const smsAvailable = useSmsAvailable()
   const [plan, setPlan] = useState<Plan>('yearly')
   const [prices, setPrices] = useState<Prices | null | undefined>(undefined) // undefined = loading
   const [buying, setBuying] = useState(false)
+  const [attempt, setAttempt] = useState(0) // goes up with "Check again"
+  const [unsure, setUnsure] = useState(false) // no answer about the payment yet
+  const [checking, setChecking] = useState(false) // waiting to hear about a payment, so don't offer to pay twice
   const [message, setMessage] = useState<string | null>(null)
   const fromNew = params.get('from') === 'new'
+  const payment = params.get('payment') // set when coming back from Paystack
 
   useEffect(() => {
     getPrices().then(setPrices)
   }, [])
 
-  const restore = () => {
-    setMessage(null)
-    restorePro()
-      .then((found) => setMessage(found ? 'Pro restored.' : 'No purchase found.'))
-      .catch(() => setMessage("Couldn't check purchases. Try again."))
-  }
+  // Back from Paystack: find out whether the payment went through.
+  useEffect(() => {
+    if (!payment || !supabase || !account) return
+    let stopped = false
+    setChecking(true)
+    setUnsure(false)
+    setMessage('Checking your payment…')
+    waitForPayment(payment, () => stopped).then((result) => {
+      if (stopped) return
+      setChecking(false)
+      setUnsure(result === 'waiting')
+      if (result === 'paid') success()
+      setMessage(
+        result === 'paid' ? 'Payment received. Thank you!'
+        : result === 'failed' ? "The payment didn't go through. You can try again."
+        : "Paystack hasn't confirmed your payment yet. If you approved it, check again in a minute.",
+      )
+    })
+    return () => { stopped = true }
+  }, [payment, account, attempt])
 
   const buy = () => {
+    if (supabase && !account) return navigate('/account?next=pro')
     setBuying(true)
     setMessage(null)
-    startPro(plan)
-      .then(async (result) => {
-        if (result === 'cancelled') return
-        await rescheduleAllReminders() // reminders are a Pro feature, so set them up for running circles now
+    buyPro(plan)
+      .then(() => {
+        if (!proTestMode) return // the browser is on its way to Paystack
         success()
         if (fromNew) navigate('/new', { replace: true })
         else goBack(navigate)
       })
-      .catch((e: unknown) => setMessage(e instanceof Error ? e.message : "Couldn't start Pro. Try again."))
-      .finally(() => setBuying(false))
+      .catch((e: unknown) => {
+        setMessage(e instanceof Error ? e.message : "Couldn't start Pro. Try again.")
+        setBuying(false)
+      })
   }
 
-  // What to show where a price goes: the store price, a loading dot, or a note when there's no store.
+  // What to show where a price goes: the price, a loading dot, or a note when there isn't one.
   const priceLabel = (p: Plan) =>
-    prices ? prices[p] : prices === undefined ? '…' : storeAvailable ? 'Unavailable' : 'Test mode'
+    prices ? formatMoney(prices[p].amount, prices[p].currency) : prices === undefined ? '…' : proTestMode ? 'Test mode' : 'Unavailable'
+  const yearlySaving = prices ? Math.round((1 - prices.yearly.amount / (prices.monthly.amount * 12)) * 100) : 0
+  const until = proUntil && new Date(proUntil).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -71,7 +98,7 @@ export default function Paywall() {
 
       <div className="pb-safe flex flex-1 flex-col px-5 pt-10">
         <ul className="space-y-5">
-          {BENEFITS.map(([title, body]) => (
+          {[...BENEFITS, ...(smsAvailable ? [SMS_BENEFIT] : [])].map(([title, body]) => (
             <li key={title} className="flex gap-3">
               <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-(--t) text-(--t-on)">
                 <Check size={14} strokeWidth={3.5} />
@@ -85,36 +112,36 @@ export default function Paywall() {
         </ul>
 
         <div className="mt-auto pt-8">
-          {pro ? (
-            <p className="rounded-2xl bg-(--t-soft) p-4 text-center text-[16px] font-semibold">You have Pro. Thank you!</p>
-          ) : (
-            <>
-              <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Plan">
-                {(['yearly', 'monthly'] as const).map((p) => (
-                  <button
-                    key={p} role="radio" aria-checked={plan === p} onClick={() => setPlan(p)}
-                    className={`relative rounded-2xl p-4 text-left transition ${plan === p ? 'bg-(--t-soft) ring-2 ring-(--t)' : 'bg-surface'}`}
-                  >
-                    {p === 'yearly' && prices && prices.yearlySaving >= 5 && (
-                      <span className="absolute -top-2.5 right-3 rounded-full bg-(--t-accent) px-2 py-0.5 text-[12px] font-bold text-(--t-accent-on)">
-                        Save {prices.yearlySaving}%
-                      </span>
-                    )}
-                    <span className="block text-[15px] text-ink-soft">{p === 'yearly' ? 'Yearly' : 'Monthly'}</span>
-                    <span className="tnum mt-1 block font-display text-[22px] font-bold">{priceLabel(p)}</span>
-                  </button>
-                ))}
-              </div>
-              <Button className="mt-4 w-full" disabled={buying || (storeAvailable && !prices)} onClick={buy}>
-                {buying ? 'Opening store…' : 'Start Pro'}
-              </Button>
-              <button className="mt-2 h-11 w-full text-[15px] font-medium text-ink-soft" onClick={restore}>
-                Restore purchase
+          {until && (
+            <p className="mb-6 rounded-2xl bg-(--t-soft) p-4 text-center text-[16px] font-semibold">You have Pro until {until}</p>
+          )}
+          <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Plan">
+            {(['yearly', 'monthly'] as const).map((p) => (
+              <button
+                key={p} role="radio" aria-checked={plan === p} onClick={() => setPlan(p)}
+                className={`relative rounded-2xl p-4 text-left transition ${plan === p ? 'bg-(--t-soft) ring-2 ring-(--t)' : 'bg-surface'}`}
+              >
+                {p === 'yearly' && yearlySaving >= 5 && (
+                  <span className="absolute -top-2.5 right-3 rounded-full bg-(--t-accent) px-2 py-0.5 text-[12px] font-bold text-(--t-accent-on)">
+                    Save {yearlySaving}%
+                  </span>
+                )}
+                <span className="block text-[15px] text-ink-soft">{p === 'yearly' ? '1 year' : '1 month'}</span>
+                <span className="tnum mt-1 block font-display text-[22px] font-bold">{priceLabel(p)}</span>
               </button>
-              {message && (
-                <p role="status" className="text-center text-[15px] font-medium text-ink-soft">{message}</p>
-              )}
-            </>
+            ))}
+          </div>
+          <Button className="mt-4 w-full" disabled={buying || checking || (!proTestMode && !prices)} onClick={buy}>
+            {buying ? 'Opening Paystack…' : supabase && !account ? 'Sign in to get Pro' : until ? 'Add more time' : 'Get Pro'}
+          </Button>
+          <p className="mt-3 text-center text-[14px] text-ink-soft">
+            Pay once with mobile money or card. It doesn't renew by itself.
+          </p>
+          {message && (
+            <p role="status" className="mt-3 text-center text-[15px] font-semibold">{message}</p>
+          )}
+          {unsure && (
+            <Button variant="secondary" className="mt-3 w-full" onClick={() => setAttempt((n) => n + 1)}>Check again</Button>
           )}
         </div>
       </div>

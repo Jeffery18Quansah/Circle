@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { Member } from '../lib/db'
 import {
-  FREQUENCY_LABEL, daysUntil, dueDate, firstName, formatDay, formatMoney, isCurrentMember, owedFromEarlierRounds,
-  relativeDue,
+  FREQUENCY_LABEL, daysUntil, dueDate, firstName, formatDay, formatMoney, isCurrentMember, relativeDue,
 } from '../lib/rounds'
+import { buildLedger, ringBeads, round2, shareCaption, turnName } from '../lib/ledger'
 import { BRAND, getTheme, themeVars } from '../lib/theme'
 import { Ring } from '../components/Ring'
 import { Calabash, PatternBand } from '../components/Art'
@@ -16,7 +16,7 @@ type State =
   | { status: 'error' }
   | { status: 'ready'; data: SharedCircle }
 
-/** The read-only page a member sees when they open a circle's link. */
+/** The page a member sees when they open a circle's link: the circle as the organizer keeps it, and "I've paid". */
 export default function MemberView() {
   // state
   const [token] = useState(tokenFromAddress)
@@ -41,7 +41,15 @@ export default function MemberView() {
     setAttempt((n) => n + 1)
   }
 
-  if (state.status === 'ready') return <CirclePage data={state.data} />
+  /** Loads again without the loading screen, e.g. after reporting a payment. */
+  const reload = () => {
+    if (!token) return
+    getSharedCircleService(token)
+      .then((data) => setState(data ? { status: 'ready', data } : { status: 'inactive' }))
+      .catch(() => { /* keep showing what we have */ })
+  }
+
+  if (state.status === 'ready' && token) return <CirclePage data={state.data} token={token} onReported={reload} />
 
   return (
     <div className="min-h-dvh" style={themeVars(BRAND)}>
@@ -90,9 +98,9 @@ export default function MemberView() {
   )
 }
 
-interface CirclePageProps { data: SharedCircle }
+interface CirclePageProps { data: SharedCircle; token: string; onReported: () => void }
 
-function CirclePage({ data }: CirclePageProps) {
+function CirclePage({ data, token, onReported }: CirclePageProps) {
   // state
   const [selected, setSelected] = useState<Member | null>(null)
   const [allHistory, setAllHistory] = useState(false)
@@ -102,16 +110,20 @@ function CirclePage({ data }: CirclePageProps) {
   const theme = getTheme(circle.color)
   const everyone = data.members
   const members = everyone.filter(isCurrentMember)
-  const n = members.length
+  const ledger = buildLedger(circle, everyone, payments)
+  const n = ledger.rounds
   const complete = circle.status === 'complete'
   const round = Math.min(circle.currentRound, n - 1)
-  const recipient = members[round]
+  const turn = ledger.turns[round]
   const due = dueDate(circle, round)
-  const pot = circle.amount * n
+  const pot = ledger.pot
   const paidNow = new Map(payments.filter((p) => p.round === circle.currentRound).map((p) => [p.memberId, p]))
-  const paidIds = new Set(paidNow.keys())
-  const owed = owedFromEarlierRounds(circle, everyone, payments)
+  const paidIds = new Set(ledger.thisRound.filter((d) => d.balance <= 0).map((d) => d.member.id))
+  const owed = ledger.owed
+  const ring = ringBeads(ledger.turns, paidIds)
+  const money = (x: number) => formatMoney(x, circle.currency)
   const late = !complete && daysUntil(due) < 0
+  const reported = new Set(data.reports.map((r) => `${r.round}:${r.memberId}`))
   const shownEvents = allHistory ? events : events.slice(0, 15)
 
   return (
@@ -119,7 +131,7 @@ function CirclePage({ data }: CirclePageProps) {
       <PatternBand theme={theme}>
         <div className="pt-safe pb-8">
           <div className="px-5 pt-6">
-            <p className="text-[14px] font-semibold opacity-80">Circle · read-only</p>
+            <p className="text-[14px] font-semibold opacity-80">Circle</p>
             <h1 className="mt-1 font-display text-[30px] font-bold leading-[1.08] tracking-tight">{circle.name}</h1>
             <p className="mt-1 text-[15px] font-medium opacity-80">
               {FREQUENCY_LABEL[circle.frequency]} · {formatMoney(circle.amount, circle.currency)} each
@@ -128,7 +140,7 @@ function CirclePage({ data }: CirclePageProps) {
 
           {n > 0 && (
             <section className="mt-5" aria-label="This round">
-              <Ring members={members} paidIds={paidIds} recipientPosition={round} theme={theme} size={300} complete={complete}>
+              <Ring members={ring.beads} paidIds={ring.paid} recipientPosition={round} theme={theme} size={300} complete={complete}>
                 <div className="max-w-[160px]">
                   {complete ? (
                     <>
@@ -141,7 +153,7 @@ function CirclePage({ data }: CirclePageProps) {
                       <Calabash size={44} className="mx-auto" />
                       <div className="tnum mt-1 text-[13px] font-semibold opacity-75">Round {round + 1} of {n}</div>
                       <div className="tnum font-display text-[32px] font-bold leading-none tracking-tight">{formatMoney(pot, circle.currency)}</div>
-                      <div className="mt-1.5 text-[15px] font-bold">to {recipient ? firstName(recipient.name) : '-'}</div>
+                      <div className="mt-1.5 text-[15px] font-bold">to {turnName(turn, firstName)}</div>
                       <div className="text-[13px] font-medium opacity-80">{formatDay(due)} · {relativeDue(due)}</div>
                     </>
                   )}
@@ -153,16 +165,24 @@ function CirclePage({ data }: CirclePageProps) {
       </PatternBand>
 
       {!complete && (
-        <Section title="This round" detail={`${paidIds.size} of ${n} paid`}>
+        <Section title="This round" detail={`${paidIds.size} of ${members.length} paid`}>
           <ul className="overflow-hidden rounded-[22px] bg-surface">
             {members.map((m) => {
-              const paid = paidNow.get(m.id)
+              const d = ledger.due(m, circle.currentRound)
+              const paid = d.balance <= 0 ? paidNow.get(m.id) : undefined
+              const part = !paid && d.paid > 0
+              const caption = [
+                turn?.holders.some((h) => h.id === m.id) && 'Collecting',
+                shareCaption(m, ledger.turns, firstName),
+                part && `${money(d.paid)} of ${money(d.due)} paid`,
+                !paid && reported.has(`${circle.currentRound}:${m.id}`) && 'Reported, waiting for the organizer',
+              ].filter(Boolean).join(' · ')
               return (
                 <li key={m.id} className="border-b-2 border-page last:border-0">
                   <RowButton onClick={() => setSelected(m)} label={`${m.name}: see their record`}>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[17px] font-medium">{m.name}</span>
-                      {m.position === round && <span className="block text-[13px] font-semibold text-ink-soft">Collecting</span>}
+                      {caption && <span className="tnum block text-[13px] font-semibold text-ink-soft">{caption}</span>}
                     </span>
                     <span
                       className={`inline-flex h-8 shrink-0 items-center rounded-full px-3 text-[14px] font-semibold ${
@@ -176,17 +196,20 @@ function CirclePage({ data }: CirclePageProps) {
               )
             })}
           </ul>
+          {paidIds.size < members.length && (
+            <p className="mt-3 text-[14px] text-ink-soft">Paid already? Tap your name to tell your organizer.</p>
+          )}
         </Section>
       )}
 
       {owed.length > 0 && (
-        <Section title="Still owed" detail={formatMoney(owed.length * circle.amount, circle.currency)} warn>
+        <Section title="Still owed" detail={money(round2(owed.reduce((sum, o) => sum + o.balance, 0)))} warn>
           <ul className="overflow-hidden rounded-[22px] bg-late-soft">
             {owed.map((o) => (
               <li key={`${o.round}:${o.member.id}`} className="border-b-2 border-page last:border-0">
                 <RowButton onClick={() => setSelected(o.member)} label={`${o.member.name}: see their record`}>
                   <span className="min-w-0 flex-1 truncate text-[17px] font-medium">{o.member.name}</span>
-                  <span className="shrink-0 text-[14px] font-semibold text-late">Round {o.round + 1}</span>
+                  <span className="tnum shrink-0 text-[14px] font-semibold text-late">Round {o.round + 1} · {money(o.balance)}</span>
                 </RowButton>
               </li>
             ))}
@@ -196,17 +219,19 @@ function CirclePage({ data }: CirclePageProps) {
 
       <Section title="Schedule">
         <ol className="overflow-hidden rounded-[22px] bg-surface">
-          {members.map((m, i) => {
+          {ledger.turns.map((t) => {
+            const i = t.round
             const out = payouts.find((p) => p.round === i)
             const isNow = !complete && i === round
+            const each = t.holders.length > 1 && out ? ` (${money(round2(out.amount / t.holders.length))} each)` : ''
             return (
-              <li key={m.id} className="border-b-2 border-page last:border-0">
-                <RowButton onClick={() => setSelected(m)} label={`${m.name}: see their record`}>
+              <li key={i} className="border-b-2 border-page last:border-0">
+                <RowButton onClick={() => setSelected(t.holders[0])} label={`${turnName(t)}: see their record`}>
                   <span className="tnum w-6 shrink-0 text-[14px] font-bold text-ink-faint">{i + 1}</span>
                   <span className="min-w-0 flex-1">
-                    <span className={`block truncate text-[16px] ${isNow ? 'font-semibold' : ''}`}>{m.name}</span>
+                    <span className={`block truncate text-[16px] ${isNow ? 'font-semibold' : ''}`}>{turnName(t)}</span>
                     <span className="tnum block text-[14px] text-ink-faint">
-                      {out ? `Collected ${formatMoney(out.amount, circle.currency)}` : formatDay(dueDate(circle, i))}
+                      {out ? `Collected ${money(out.amount)}${each}` : formatDay(dueDate(circle, i))}
                       {isNow && ' · now'}
                     </span>
                   </span>
@@ -240,12 +265,13 @@ function CirclePage({ data }: CirclePageProps) {
       </Section>
 
       <p className="mt-10 px-5 text-center text-[14px] text-ink-soft">
-        Read-only{data.updatedAt ? ` · updated ${ago(data.updatedAt)}` : ''}
-        <br />
         Kept by your organizer with Circle
+        {data.updatedAt && <><br />Updated {ago(data.updatedAt)}</>}
       </p>
 
-      {selected && <MemberRecord data={data} member={selected} onClose={() => setSelected(null)} />}
+      {selected && (
+        <MemberRecord data={data} member={selected} token={token} onReported={onReported} onClose={() => setSelected(null)} />
+      )}
     </div>
   )
 }

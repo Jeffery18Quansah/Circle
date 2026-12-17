@@ -2,13 +2,17 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App'
-import { listenForBackButton } from './lib/native'
-import { initPurchases } from './lib/pro'
+import { keepStorage, listenForInstall } from './lib/install'
+import { openPaymentReturn, startPro } from './lib/pro'
+import { startReports } from './lib/reports'
 import { startSync } from './lib/sync'
 
-listenForBackButton()
-initPurchases()
+listenForInstall()
+keepStorage()
+openPaymentReturn()
+startPro()
 startSync()
+startReports()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

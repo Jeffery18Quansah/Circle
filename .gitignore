@@ -1,7 +1,6 @@
 node_modules
 dist
-android/app/build
-ios/App/Pods
+supabase/.temp
 .DS_Store
 
 # Local secrets (API keys). Keep names in .env.example instead.

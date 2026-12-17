@@ -1,6 +1,6 @@
 // A spreadsheet (CSV) of a circle: one row per person per round.
 // Opens in Excel, Google Sheets and Numbers, so anyone can check the numbers.
-import { dueDate, takesPartIn, toISODay, type Snapshot } from './circle'
+import { dueDate, takesPartIn, toISODay, turnName, type Snapshot } from './circle'
 
 /** Quotes a cell when needed, and stops text like "=SUM(...)" from running as a formula. */
 function cell(value: string | number) {
@@ -11,30 +11,36 @@ function cell(value: string | number) {
 
 export function circleSpreadsheet(s: Snapshot) {
   const c = s.circle
-  const lastRound = Math.min(c.currentRound, s.members.length - 1)
+  const { ledger } = s
+  const lastRound = Math.min(c.currentRound, ledger.rounds - 1)
   const payments = new Map(s.payments.map((p) => [`${p.round}:${p.memberId}`, p]))
-  const names = new Map(s.everyone.map((m) => [m.id, m.name]))
 
   const rows: (string | number)[][] = [[
-    'Round', 'Due date', 'Collects', `Payout (${c.currency})`,
-    'Member', 'Status', 'Paid on', `Amount paid (${c.currency})`, 'Reference',
+    'Round', 'Due date', 'Collects', `Payout (${c.currency})`, `Fee (${c.currency})`,
+    'Member', 'Status', `Due (${c.currency})`, `Fine (${c.currency})`, `Paid (${c.currency})`, `Still owed (${c.currency})`,
+    'Last paid on', 'Reference',
   ]]
   for (let round = 0; round <= lastRound; round++) {
     const payout = s.payouts.find((p) => p.round === round)
-    const collects = payout ? names.get(payout.memberId) ?? '' : s.members[round]?.name ?? ''
+    const collects = turnName(ledger.turns[round])
     for (const m of s.everyone.filter((m) => takesPartIn(m, round))) {
-      const paid = payments.get(`${round}:${m.id}`)
-      const status = paid ? 'Paid' : round < c.currentRound ? 'Owed' : 'Not yet'
+      const d = ledger.due(m, round)
+      const row = payments.get(`${round}:${m.id}`)
+      const status = d.balance <= 0 ? 'Paid' : d.paid > 0 ? 'Part paid' : round < c.currentRound ? 'Owed' : 'Not yet'
       rows.push([
         round + 1,
         toISODay(dueDate(c, round)),
         collects,
         payout ? payout.amount : '',
+        payout?.fee ?? '',
         m.name,
         status,
-        paid ? toISODay(new Date(paid.paidAt)) : '',
-        paid ? paid.amount ?? c.amount : '',
-        paid?.reference ?? '',
+        d.base,
+        d.fine || '',
+        d.paid,
+        Math.max(d.balance, 0),
+        row && d.paid > 0 ? toISODay(new Date(row.paidAt)) : '',
+        row?.reference ?? '',
       ])
     }
   }

@@ -3,31 +3,34 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
-  ArrowLeft, BellRing, Check, ChevronRight, FileSpreadsheet, FileText, History, Link2, MoreHorizontal, Pencil,
-  RotateCcw, Share2, Trash2,
+  ArrowLeft, ArrowUpDown, BellRing, Check, ChevronRight, FileSpreadsheet, FileText, History, Languages, Link2, MessageSquareText,
+  MoreHorizontal, Pencil, RotateCcw, Share2, Trash2, X,
 } from 'lucide-react'
 import { db, type Member } from '../lib/db'
 import {
-  FREQUENCY_LABEL, daysUntil, deleteCircle, dueDate, firstName, formatDay, formatMoney, loadSnapshot, markAllPaid,
-  payOut, relativeDue, reminderText, roundSummaryText, startNextCycle, togglePayment, undoMarkAllPaid, undoPayOut,
-  type Owed,
+  FREQUENCY_LABEL, daysUntil, deleteCircle, dueDate, feeLabel, finalStatementText, firstName, formatDay, formatMoney, getPayment,
+  loadSnapshot, markAllPaid, markNotPaid, payOut, payoutSplit, relativeDue, reminderText, restorePayment, ringBeads,
+  round2, roundSummaryText, shareCaption, splitOwed, startNextCycle, swapTurns, togglePayment, turnName, undoMarkAllPaid,
+  undoPayOut, type Owed,
 } from '../lib/circle'
 import { FREE_CIRCLE_LIMIT, countsTowardLimit, usePro } from '../lib/pro'
 import { circleSpreadsheet, spreadsheetFileName } from '../lib/export'
+import { confirmReport, dismissReport, useReports, type PaymentReport } from '../lib/reports'
+import { wordsFor } from '../lib/messages'
 import { getMemberLink, memberLinksAvailable } from '../lib/share-links'
 import { useAccount } from '../lib/cloud'
 import { getTheme, themeVars } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import {
-  cancelCircleReminders, cancelRoundReminder, saveTextFile, scheduleRoundReminder, shareText, success, tap,
-} from '../lib/native'
+import { saveTextFile, shareText, success, tap } from '../lib/device'
 import { Ring } from '../components/Ring'
 import { Calabash, PatternBand } from '../components/Art'
-import { WhatsAppButton } from '../components/WhatsAppButton'
+import { RemindButton } from '../components/RemindButton'
+import { useSmsAvailable } from '../lib/auto-sms'
+import { AutoSmsSheet } from './AutoSmsSheet'
 import { Button, IconButton, MarkPaidButton, Sheet, Toast, useToast } from '../components/ui'
 import {
-  HistorySheet, MemberLinkSheet, PayoutSheet, ProofButton, ProofSheet, RoundSheet, StatementsSheet, UnmarkSheet, hasProof,
-  type PaymentTarget,
+  HistorySheet, LanguageSheet, MemberLinkSheet, PaymentSheet, PayoutSheet, ProofButton, ProofSheet, RoundSheet, StatementsSheet,
+  SwapSheet, UnmarkSheet, hasProof, type PaymentTarget,
 } from './CircleSheets'
 
 export default function CircleDetail() {
@@ -43,11 +46,18 @@ export default function CircleDetail() {
   const [history, setHistory] = useState(false)
   const [proofFor, setProofFor] = useState<PaymentTarget | null>(null)
   const [unmarkFor, setUnmarkFor] = useState<PaymentTarget | null>(null)
+  const [paymentFor, setPaymentFor] = useState<PaymentTarget | null>(null)
+  const [swapping, setSwapping] = useState(false)
   const [linkSheet, setLinkSheet] = useState(false)
+  const [languages, setLanguages] = useState(false)
+  const [autoSms, setAutoSms] = useState(false)
+  const [answering, setAnswering] = useState<string | null>(null) // the report being saved
   const [memberLink, setMemberLink] = useState<string | null>(null)
   const toast = useToast()
   const pro = usePro()
   const account = useAccount()
+  const smsAvailable = useSmsAvailable()
+  const allReports = useReports()
 
   const snapshot = useLiveQuery(async () => {
     const circle = await db.circles.get(id)
@@ -70,24 +80,31 @@ export default function CircleDetail() {
     )
   }
 
-  const { circle, members, paidIds, unpaid, owed, payouts } = snapshot
+  const { circle, members, paidIds, unpaid, owed, payouts, ledger } = snapshot
   const theme = getTheme(circle.color)
-  const n = members.length
+  const n = ledger.rounds
   const complete = circle.status === 'complete'
   const round = Math.min(circle.currentRound, n - 1)
-  const recipient = members[round]
-  const pot = circle.amount * n
+  const turn = ledger.turns[round]
+  const split = payoutSplit(circle, ledger.pot, turn?.holders.length ?? 1)
   const due = dueDate(circle, round)
   const allPaid = unpaid.length === 0
   const late = !complete && !allPaid && daysUntil(due) < 0
+  const ring = ringBeads(ledger.turns, paidIds)
+  const money = (x: number) => formatMoney(x, circle.currency)
+  const recipientName = turn ? turnName(turn, firstName) : '-'
+  const { collected, waiting } = splitOwed(ledger, circle.currentRound)
+  const reports = allReports.filter((r) => r.circleId === circle.id)
+  const upcoming = ledger.turns.filter((t) => t.round >= circle.currentRound)
 
-  const paymentFor = (r: number, memberId: string) =>
+  const rowFor = (r: number, memberId: string) =>
     snapshot.payments.find((p) => p.round === r && p.memberId === memberId)
 
-  /** Marks paid or not paid. Asks first when clearing it would throw away proof. */
+  /** The quick tap: pays the rest, or clears a full payment. Asks first when clearing would throw away proof. */
   const toggleFor = async (r: number, member: Member) => {
     tap()
-    if (hasProof(paymentFor(r, member.id))) return setUnmarkFor({ round: r, member })
+    const d = ledger.due(member, r)
+    if (d.balance <= 0 && hasProof(rowFor(r, member.id))) return setUnmarkFor({ round: r, member })
     await togglePayment(circle, r, member)
   }
 
@@ -96,17 +113,24 @@ export default function CircleDetail() {
     if (!complete && member) toggleFor(circle.currentRound, member)
   }
 
+  /** A bead is a turn: tapping it pays (or clears) everyone who holds it. */
+  const toggleBead = async (beadId: string) => {
+    const t = ledger.turns.find((x) => `turn-${x.round}` === beadId)
+    if (!t || complete) return
+    const allIn = t.holders.every((h) => paidIds.has(h.id))
+    for (const h of t.holders) if (paidIds.has(h.id) === allIn) await toggleFor(circle.currentRound, h)
+  }
+
   const markAll = async () => {
     tap()
     const paidRound = circle.currentRound
-    const added = await markAllPaid(circle, paidRound, members)
-    toast.show(`Marked ${added.length} paid`, () => undoMarkAllPaid(circle, paidRound, added))
+    const changed = await markAllPaid(circle, paidRound, members)
+    toast.show(`Marked ${changed.length} paid`, () => undoMarkAllPaid(circle, paidRound, changed))
   }
 
   const exportSpreadsheet = () => {
     saveTextFile(spreadsheetFileName(circle.name), circleSpreadsheet(snapshot), 'text/csv')
-      .then((saved) => { if (saved) toast.show('Spreadsheet saved') })
-      .catch(() => toast.show("Couldn't save the spreadsheet"))
+    toast.show('Spreadsheet saved')
   }
 
   const doPayout = async (markEveryonePaid: boolean) => {
@@ -116,21 +140,39 @@ export default function CircleDetail() {
     await scrollToRing() // record it once the ring is on screen, so the turn to the next person is seen
     success()
     const paidRound = circle.currentRound
-    const added = markEveryonePaid ? await markAllPaid(circle, paidRound, members) : []
-    const finished = await payOut(circle, recipient, n)
-    if (!finished) await scheduleRoundReminder(circle, paidRound + 1, n, firstName(members[paidRound + 1].name))
-    toast.show(`Paid out to ${firstName(recipient.name)}`, async () => {
+    const changed = markEveryonePaid ? await markAllPaid(circle, paidRound, members) : []
+    await payOut(circle)
+    toast.show(`Paid out to ${recipientName}`, async () => {
       await undoPayOut(circle.id, paidRound)
-      await undoMarkAllPaid(circle, paidRound, added)
-      await cancelRoundReminder(circle.id, paidRound + 1)
+      await undoMarkAllPaid(circle, paidRound, changed)
     })
     setPaying(false)
   }
 
   const markLatePaid = async (o: Owed) => {
     tap()
+    const before = await getPayment(circle, o.round, o.member)
     await togglePayment(circle, o.round, o.member)
-    toast.show(`${firstName(o.member.name)} marked paid`, () => togglePayment(circle, o.round, o.member))
+    toast.show(`${firstName(o.member.name)} marked paid`, () => restorePayment(circle, o.round, o.member, before))
+  }
+
+  const answerReport = async (report: PaymentReport, member: Member | undefined, confirm: boolean) => {
+    if (answering) return
+    tap()
+    setAnswering(report.id)
+    try {
+      if (confirm && member) {
+        await confirmReport(circle, member, report)
+        toast.show(`${firstName(member.name)}'s payment recorded`)
+      } else {
+        await dismissReport(report)
+        toast.show('Report dismissed')
+      }
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : "Couldn't save that.")
+    } finally {
+      setAnswering(null)
+    }
   }
 
   const nextCycle = async () => {
@@ -142,9 +184,7 @@ export default function CircleDetail() {
       navigate('/pro')
       return
     }
-    const nextId = await startNextCycle(circle, members)
-    const next = await db.circles.get(nextId)
-    if (next) await scheduleRoundReminder(next, 0, n, firstName(members[0].name))
+    const nextId = await startNextCycle(snapshot)
     setStarting(false)
     navigate(`/c/${nextId}`, { replace: true })
   }
@@ -169,19 +209,20 @@ export default function CircleDetail() {
           <div className="px-5">
             <h1 className="font-display text-[30px] font-bold leading-[1.08] tracking-tight">{circle.name}</h1>
             <p className="mt-1 text-[15px] font-medium opacity-80">
-              {FREQUENCY_LABEL[circle.frequency]} · {formatMoney(circle.amount, circle.currency)} each
+              {FREQUENCY_LABEL[circle.frequency]} · {money(circle.amount)} each
+              {split.fee > 0 && ` · ${feeLabel(circle, circle.currency)} organizer's cut`}
             </p>
           </div>
 
           <section className="mt-5" aria-label="This round">
             <Ring
-              members={members}
-              paidIds={paidIds}
+              members={ring.beads}
+              paidIds={ring.paid}
               recipientPosition={round}
               theme={theme}
               size={310}
               complete={complete}
-              onBeadPress={complete ? undefined : toggle}
+              onBeadPress={complete ? undefined : toggleBead}
             >
               <div className="max-w-[160px]">
                 {complete ? (
@@ -196,9 +237,9 @@ export default function CircleDetail() {
                       <Calabash size={46} className="mx-auto" />
                       <div className="tnum mt-1 text-[13px] font-semibold opacity-75">Round {round + 1} of {n}</div>
                       <div className="tnum font-display text-[34px] font-bold leading-none tracking-tight">
-                        {formatMoney(pot, circle.currency)}
+                        {money(ledger.pot)}
                       </div>
-                      <div className="mt-1.5 text-[15px] font-bold">to {firstName(recipient.name)}</div>
+                      <div className="mt-1.5 text-[15px] font-bold">to {recipientName}</div>
                       <div className="text-[13px] font-medium opacity-80">
                         {formatDay(due)} · {late ? <span className="rounded bg-late px-1 text-white">{relativeDue(due)}</span> : relativeDue(due)}
                       </div>
@@ -211,81 +252,144 @@ export default function CircleDetail() {
         </div>
       </PatternBand>
 
-      {owed.length > 0 && (
-        <section className="mt-10 px-5" aria-labelledby="owed">
-          <SectionTitle id="owed" title="Still owed" detail={formatMoney(owed.length * circle.amount, circle.currency)} warn />
+      {reports.length > 0 && (
+        <section className="mt-10 px-5" aria-labelledby="reports">
+          <SectionTitle id="reports" title="To confirm" detail="From the member link" />
+          <ul className="mt-3 overflow-hidden rounded-[22px] bg-(--t-soft)">
+            {reports.map((r) => {
+              const member = snapshot.everyone.find((m) => m.id === r.memberId)
+              const name = member?.name ?? 'Someone who left'
+              return (
+                <li key={r.id} className="flex min-h-15 items-center gap-1 border-b-2 border-page py-2 pl-4 pr-2 last:border-0">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[17px] font-medium">{name}</span>
+                    <span className="tnum block break-words text-[13px] text-ink-soft">
+                      {money(r.amount)} · round {r.round + 1}{r.reference && ` · Ref ${r.reference}`}
+                    </span>
+                  </span>
+                  {member && (
+                    <button
+                      disabled={answering !== null}
+                      onClick={() => answerReport(r, member, true)}
+                      aria-label={`Confirm ${name}'s payment`}
+                      className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-(--t) px-4 text-[15px] font-semibold text-(--t-on) disabled:opacity-40"
+                    >
+                      <Check size={16} strokeWidth={3} aria-hidden /> Confirm
+                    </button>
+                  )}
+                  <IconButton
+                    label={`Dismiss ${name}'s report`}
+                    disabled={answering !== null}
+                    onClick={() => answerReport(r, member, false)}
+                    className="shrink-0 text-ink-soft"
+                  >
+                    <X size={18} />
+                  </IconButton>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+
+      {[
+        // Someone who has had the pot and stops paying is what breaks a circle, so they get their own list.
+        { key: 'collected', title: 'Collected, still owes', list: collected, risk: !complete },
+        { key: 'owed', title: 'Still owed', list: waiting, risk: false },
+      ].map(({ key, title, list, risk }) => list.length > 0 && (
+        <section key={key} className="mt-10 px-5" aria-labelledby={key}>
+          <SectionTitle id={key} title={title} detail={money(round2(list.reduce((sum, o) => sum + o.balance, 0)))} warn />
+          {risk && <p className="mt-1 text-[14px] text-ink-soft">Already had the pot, so chase these first.</p>}
           <ul className="mt-3 overflow-hidden rounded-[22px] bg-late-soft">
-            {owed.map((o) => (
+            {list.map((o) => (
               <li key={`${o.round}:${o.member.id}`} className="flex min-h-15 items-center gap-2 border-b-2 border-page py-2 pl-4 pr-3 last:border-0">
-                <span className="min-w-0 flex-1">
+                <button className="min-w-0 flex-1 text-left" onClick={() => setPaymentFor({ round: o.round, member: o.member })}>
                   <span className="block truncate text-[17px] font-medium">{o.member.name}</span>
-                  <span className="block text-[13px] font-semibold text-late">Round {o.round + 1}</span>
-                </span>
-                <WhatsAppButton snapshot={snapshot} member={o.member} />
+                  <span className="tnum block text-[13px] font-semibold text-late">
+                    Round {o.round + 1} · {money(o.balance)}{o.paid > 0 && ` left of ${money(o.due)}`}{o.fine > 0 && ' incl. fine'}
+                  </span>
+                </button>
+                <RemindButton snapshot={snapshot} member={o.member} />
                 <MarkPaidButton name={o.member.name} round={o.round} onClick={() => markLatePaid(o)} />
               </li>
             ))}
           </ul>
         </section>
-      )}
+      ))}
 
       {complete ? (
         <section className="mt-10 px-5">
-          <Button className="w-full" disabled={starting} onClick={nextCycle}>
+          <Button className="w-full" onClick={() => shareText(finalStatementText(snapshot))}>
+            <FileText size={18} /> Share final statement
+          </Button>
+          <Button variant="secondary" className="mt-2 w-full" disabled={starting} onClick={nextCycle}>
             <RotateCcw size={18} /> Start next cycle
           </Button>
-          <p className="mt-3 text-center text-[14px] text-ink-soft">Same members, same order.</p>
+          <p className="mt-3 text-center text-[14px] text-ink-soft">Same members, same slots, same order.</p>
         </section>
       ) : (
         <section className="mt-10 px-5" aria-labelledby="contrib">
-          <SectionTitle id="contrib" title="This round" detail={`${paidIds.size} of ${n} paid`} />
+          <SectionTitle id="contrib" title="This round" detail={`${paidIds.size} of ${members.length} paid`} />
           <ul className="mt-3 overflow-hidden rounded-[22px] bg-surface">
             {members.map((m) => {
-              const payment = paymentFor(circle.currentRound, m.id)
+              const d = ledger.due(m, circle.currentRound)
+              const payment = rowFor(circle.currentRound, m.id)
               const paid = paidIds.has(m.id)
-              const isRecipient = m.position === round
+              const part = !paid && d.paid > 0
+              const isRecipient = turn?.holders.some((h) => h.id === m.id) ?? false
+              const caption = [
+                isRecipient && 'Collecting',
+                shareCaption(m, ledger.turns, firstName),
+                d.base !== circle.amount && `pays ${money(d.base)}`,
+                d.fine > 0 && `${money(d.fine)} fine`,
+                part && `${money(d.paid)} of ${money(d.due)} paid`,
+              ].filter(Boolean).join(' · ')
               return (
                 <li key={m.id} className="flex items-center border-b-2 border-page pr-1 last:border-0">
                   <button
                     onClick={() => toggle(m.id)}
                     aria-pressed={paid}
-                    className="flex min-h-15 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 pr-2 text-left transition active:bg-line"
+                    className="flex min-h-15 min-w-0 flex-1 items-center gap-2.5 py-2.5 pl-3 pr-1 text-left transition active:bg-line"
                   >
+                    {/* The person collecting this round gets the accent mark. */}
                     <span
-                      className={`tnum grid size-8 shrink-0 place-items-center rounded-full text-[13px] font-bold ${
-                        isRecipient ? 'bg-(--t-accent) text-(--t-accent-on) ring-2 ring-(--t)' : 'bg-page text-ink-soft'
-                      }`}
-                      aria-label={`Turn ${m.position + 1}`}
-                    >
-                      {m.position + 1}
-                    </span>
+                      className={`-ml-1 h-8 w-1 shrink-0 rounded-full ${isRecipient ? 'bg-(--t-accent) ring-1 ring-(--t)' : 'bg-transparent'}`}
+                      aria-hidden
+                    />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[17px] font-medium">{m.name}</span>
-                      {isRecipient && <span className="block text-[13px] font-semibold text-ink-soft">Collecting</span>}
+                      {caption && <span className="tnum block text-[13px] font-semibold text-ink-soft">{caption}</span>}
                     </span>
                     <motion.span
                       layout
-                      className={`inline-flex h-8 items-center gap-1 rounded-full px-3 text-[14px] font-semibold ${
-                        paid ? 'bg-(--t) text-(--t-on)' : late ? 'bg-late-soft text-late' : 'bg-page text-ink-soft'
+                      className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-[14px] font-semibold ${
+                        paid ? 'bg-(--t) text-(--t-on)' : late ? 'bg-late-soft text-late' : part ? 'bg-(--t-soft) text-ink' : 'bg-page text-ink-soft'
                       }`}
                     >
-                      {paid ? <><Check size={15} strokeWidth={3} /> Paid</> : late ? 'Late' : 'Not yet'}
+                      {paid ? <><Check size={15} strokeWidth={3} /> Paid</> : late ? 'Late' : part ? 'Part' : 'Not yet'}
                     </motion.span>
                   </button>
                   {/* Same-width slot on every row keeps the status badges lined up. */}
                   <span className="grid size-11 shrink-0 place-items-center">
-                    {payment ? (
+                    {payment && d.paid > 0 ? (
                       <ProofButton payment={payment} name={m.name} onClick={() => setProofFor({ round: circle.currentRound, member: m })} />
                     ) : (
-                      <WhatsAppButton snapshot={snapshot} member={m} />
+                      <RemindButton snapshot={snapshot} member={m} />
                     )}
                   </span>
+                  <IconButton
+                    label={`Payment details for ${m.name}`}
+                    onClick={() => setPaymentFor({ round: circle.currentRound, member: m })}
+                    className="!w-9 shrink-0 text-ink-faint"
+                  >
+                    <MoreHorizontal size={20} />
+                  </IconButton>
                 </li>
               )
             })}
           </ul>
           <div className="mt-2 flex items-center justify-between">
-            <p className="text-[14px] text-ink-soft">{paidIds.size === 0 ? 'Tap a name when they pay.' : ''}</p>
+            <p className="text-[14px] text-ink-soft">{paidIds.size === 0 ? 'Tap a name when they pay in full.' : ''}</p>
             {!allPaid && (
               <button onClick={() => setConfirmPayout(true)} className="h-10 rounded-full px-3 text-[15px] font-semibold text-ink active:bg-surface">
                 Pay out early
@@ -296,12 +400,23 @@ export default function CircleDetail() {
       )}
 
       <section className="mt-10 px-5" aria-labelledby="sched">
-        <SectionTitle id="sched" title="Schedule" />
+        <div className="flex items-center justify-between">
+          <SectionTitle id="sched" title="Schedule" />
+          {!complete && upcoming.length >= 2 && (
+            <button
+              onClick={() => setSwapping(true)}
+              className="-mr-2 inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-[15px] font-semibold text-ink active:bg-surface"
+            >
+              <ArrowUpDown size={16} /> Swap turns
+            </button>
+          )}
+        </div>
         <ol className="mt-4">
-          {members.map((m, i) => {
-            const out = payouts.find((p) => p.round === i)
-            const isNow = !complete && i === round
-            const stillOwe = owed.filter((o) => o.round === i).length
+          {ledger.turns.map((t, i) => {
+            const out = payouts.find((p) => p.round === t.round)
+            const isNow = !complete && t.round === round
+            const stillOwe = owed.filter((o) => o.round === t.round).length
+            const shared = t.holders.length > 1
             const row = (
               <>
                 <span
@@ -312,9 +427,11 @@ export default function CircleDetail() {
                   {out && <Check size={13} strokeWidth={3.5} />}
                 </span>
                 <div className="flex-1 text-left">
-                  <div className={`text-[16px] ${isNow ? 'font-semibold' : ''} ${out ? 'text-ink-soft' : ''}`}>{m.name}</div>
+                  <div className={`text-[16px] ${isNow ? 'font-semibold' : ''} ${out ? 'text-ink-soft' : ''}`}>{turnName(t)}</div>
                   <div className="tnum text-[14px] text-ink-faint">
-                    {out ? `Collected ${formatMoney(out.amount, circle.currency)}` : formatDay(dueDate(circle, i))}
+                    {out
+                      ? `Collected ${money(out.amount)}${shared ? ` (${money(round2(out.amount / t.holders.length))} each)` : ''}`
+                      : formatDay(dueDate(circle, t.round))}
                     {isNow && ' · now'}
                     {stillOwe > 0 && <span className="font-semibold text-late"> · {stillOwe} owed</span>}
                   </div>
@@ -322,14 +439,14 @@ export default function CircleDetail() {
               </>
             )
             return (
-              <li key={m.id} className="relative pb-5 last:pb-0">
+              <li key={t.round} className="relative pb-5 last:pb-0">
                 {i < n - 1 && (
                   <span className={`absolute left-[11px] top-7 h-[calc(100%-20px)] w-0.5 ${out ? 'bg-(--t)' : 'bg-line'}`} />
                 )}
                 {out ? (
                   <button
-                    onClick={() => setHistoryRound(i)}
-                    aria-label={`Round ${i + 1}: see who paid`}
+                    onClick={() => setHistoryRound(t.round)}
+                    aria-label={`Round ${t.round + 1}: see who paid`}
                     className="-mx-2 flex w-[calc(100%+16px)] gap-4 rounded-xl px-2 transition active:bg-surface"
                   >
                     {row}
@@ -348,11 +465,11 @@ export default function CircleDetail() {
         <div className="pb-safe fixed inset-x-0 bottom-0 z-20 mx-auto max-w-md bg-gradient-to-t from-page via-page to-page/0 px-5 pt-8">
           {allPaid ? (
             <Button className="w-full" disabled={paying} onClick={() => setConfirmPayout(true)}>
-              Pay out {formatMoney(pot, circle.currency)} to {firstName(recipient.name)}
+              Pay out {money(split.net)} to {recipientName}
             </Button>
           ) : (
             <div className="flex gap-2">
-              <Button className="flex-1" onClick={() => shareText(withLink(reminderText(circle, unpaid, owed)))}>
+              <Button className="flex-1" onClick={() => shareText(withLink(reminderText(snapshot)))}>
                 <BellRing size={18} /> Remind {unpaid.length}
               </Button>
               <Button variant="secondary" className="!px-5" onClick={markAll}>Mark all paid</Button>
@@ -382,14 +499,30 @@ export default function CircleDetail() {
         onSignIn={() => { setLinkSheet(false); navigate('/account') }}
         onLinkChange={setMemberLink}
       />
+      <LanguageSheet open={languages} onClose={() => setLanguages(false)} snapshot={snapshot} />
+      <AutoSmsSheet open={autoSms} onClose={() => setAutoSms(false)} snapshot={snapshot} />
       <HistorySheet open={history} onClose={() => setHistory(false)} circleId={circle.id} />
+      <SwapSheet
+        open={swapping}
+        onClose={() => setSwapping(false)}
+        snapshot={snapshot}
+        onSwapped={(a, b) => { success(); toast.show('Turns swapped', () => swapTurns(circle, a, b)) }}
+      />
+      <PaymentSheet
+        target={paymentFor}
+        onClose={() => setPaymentFor(null)}
+        snapshot={snapshot}
+        onProof={setProofFor}
+        onNotPaid={(t) => (hasProof(rowFor(t.round, t.member.id)) ? setUnmarkFor(t) : markNotPaid(circle, t.round, t.member))}
+        onSaved={(text) => toast.show(text)}
+      />
       {/* After RoundSheet, so these open on top of it. */}
       <ProofSheet target={proofFor} onClose={() => setProofFor(null)} snapshot={snapshot} />
       <UnmarkSheet
         target={unmarkFor}
         onClose={() => setUnmarkFor(null)}
         onConfirm={() => {
-          if (unmarkFor) togglePayment(circle, unmarkFor.round, unmarkFor.member)
+          if (unmarkFor) markNotPaid(circle, unmarkFor.round, unmarkFor.member)
           setUnmarkFor(null)
         }}
       />
@@ -399,11 +532,21 @@ export default function CircleDetail() {
           <MenuItem onClick={() => { setMenu(false); share() }}><Share2 size={20} /> Share update</MenuItem>
           <MenuItem onClick={() => { setMenu(false); if (pro) setStatements(true); else navigate('/pro') }}>
             <FileText size={20} /> Statements
-            {!pro && <span className="ml-auto rounded-full bg-(--t-accent) px-2 py-0.5 text-[12px] font-bold text-(--t-accent-on)">Pro</span>}
+            {!pro && <ProBadge />}
           </MenuItem>
+          {smsAvailable && circle.status === 'active' && !circle.sample && (
+            <MenuItem onClick={() => { setMenu(false); if (pro && account) setAutoSms(true); else navigate('/pro') }}>
+              <MessageSquareText size={20} /> Automatic texts
+              {!pro && <ProBadge />}
+            </MenuItem>
+          )}
           {memberLinksAvailable && (
             <MenuItem onClick={() => { setMenu(false); setLinkSheet(true) }}><Link2 size={20} /> Member link</MenuItem>
           )}
+          <MenuItem onClick={() => { setMenu(false); setLanguages(true) }}>
+            <Languages size={20} /> Reminder language
+            <span className="ml-auto text-[15px] font-normal text-ink-soft">{wordsFor(circle.language).label}</span>
+          </MenuItem>
           <MenuItem onClick={() => { setMenu(false); setHistory(true) }}><History size={20} /> History</MenuItem>
           <MenuItem onClick={() => { setMenu(false); exportSpreadsheet() }}><FileSpreadsheet size={20} /> Export spreadsheet</MenuItem>
           <MenuItem onClick={() => { setMenu(false); navigate(`/c/${circle.id}/edit`) }}><Pencil size={20} /> Edit circle</MenuItem>
@@ -418,7 +561,6 @@ export default function CircleDetail() {
           <Button
             variant="danger"
             onClick={async () => {
-              await cancelCircleReminders(circle.id, n)
               await deleteCircle(circle.id)
               navigate('/', { replace: true })
             }}
@@ -452,6 +594,10 @@ function SectionTitle({ id, title, detail, warn = false }: SectionTitleProps) {
     </div>
   )
 }
+
+const ProBadge = () => (
+  <span className="ml-auto rounded-full bg-(--t-accent) px-2 py-0.5 text-[12px] font-bold text-(--t-accent-on)">Pro</span>
+)
 
 interface MenuItemProps { onClick: () => void; danger?: boolean; children: ReactNode }
 

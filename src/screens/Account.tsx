@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, CloudCheck, CloudOff, LoaderCircle, Mail, RefreshCw, TriangleAlert } from 'lucide-react'
 import { sendCode, signOut, supabase, useAccount, verifyCode } from '../lib/cloud'
 import { requestSync, useSyncState, type SyncState } from '../lib/sync'
 import { BRAND } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import { success } from '../lib/native'
+import { success } from '../lib/device'
 import { PatternBand } from '../components/Art'
 import { Button, Field, IconButton, PageTitle, Sheet, inputClass } from '../components/ui'
 
@@ -45,6 +45,8 @@ export default function Account() {
 // ---------- signed out ----------
 
 function SignIn() {
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [codeSent, setCodeSent] = useState(false)
@@ -69,7 +71,10 @@ function SignIn() {
     setBusy(true)
     setError(null)
     verifyCode(email, code)
-      .then(() => success())
+      .then(() => {
+        success()
+        if (params.get('next') === 'pro') navigate('/pro', { replace: true }) // they came from the Pro screen
+      })
       .catch((e: Error) => setError(e.message))
       .finally(() => setBusy(false))
   }

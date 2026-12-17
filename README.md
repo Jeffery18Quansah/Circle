@@ -1,26 +1,18 @@
 # Circle
 
 A local-first app for running rotating savings groups (susu, tontine, chit fund, tanda).
-Built with React, Vite, Tailwind CSS v4, Motion, Dexie (IndexedDB) and Capacitor.
+Built with React, Vite, Tailwind CSS v4, Motion and Dexie (IndexedDB).
+It ships as a web app: people install it from the browser, and it opens without a connection.
 
-## Run it in the browser
+## Run it
 
 ```bash
 npm install
-npm run dev
+npm run dev        # http://localhost:5173
+npm test           # money, reminders and payment-signature tests
 ```
 
-## Run it on a phone
-
-```bash
-npx cap add android        # first time only (needs Android Studio)
-npx cap add ios            # first time only (needs a Mac with Xcode)
-npm run cap:sync           # build the web app and copy it into the native projects
-npx cap open android       # or: npx cap open ios
-```
-
-Run `npm run cap:sync` after every change you want to see on the device.
-Change `appId` in `capacitor.config.ts` before publishing.
+Offline use and the install button only work in a real build: `npm run build`, then `npm run preview`.
 
 ## Where things are
 
@@ -28,37 +20,31 @@ Change `appId` in `capacitor.config.ts` before publishing.
 |---|---|
 | `src/lib/db.ts` | The data model: circles, members, payments, payouts, history (`events`) and receipt photos |
 | `src/lib/circle.ts` | Round dates, money formatting, actions (each one adds a history line), proof of payment, phone numbers for WhatsApp, message text |
-| `src/lib/native.ts` | Haptics, share sheet, file saving, Android back button, local notifications (with web fallbacks) |
+| `src/lib/device.ts` | Vibration, share sheet, file saving, Android back button |
+| `src/lib/install.ts`, `src/components/UpdateBanner.tsx` | Installing to the home screen, offline use and new versions |
+| `src/lib/ledger.ts` | Who owes what: shares, part payments, fines, the organizer's cut |
+| `src/lib/messages.ts` | Reminder wording in each language |
+| `src/lib/reports.ts` | Payments members report from their link, waiting for the organizer |
 | `src/lib/backup.ts` | Backup file: create, check and restore (history and photos included) |
 | `src/lib/cloud.ts` | Supabase connection and email-code sign-in |
-| `src/lib/share-links.ts` | Make, read and turn off member links |
-| `src/view/`, `view.html` | The read-only member page |
+| `src/lib/share-links.ts` | Make, find and turn off member links |
+| `src/view/`, `view.html` | The member page |
 | `src/lib/rounds.ts` | Date, money and round helpers with no database code (shared by both pages) |
 | `src/lib/sync.ts` | Keeps the phone and the cloud copy in step |
 | `supabase/migrations/` | Database tables and access rules, run once in Supabase |
 | `src/lib/export.ts` | Spreadsheet (CSV) export of one circle |
 | `src/lib/photo.ts` | Shrinks receipt photos before saving |
-| `src/lib/pro.ts` | Free limit and Pro, through RevenueCat |
+| `src/lib/pro.ts` | Free limit and Pro |
+| `src/lib/sms.ts` | Automatic texts: who gets one today, and the wording. Run `npm run build:functions` after changing it |
+| `src/lib/auto-sms.ts` | Turning automatic texts on for a circle |
+| `supabase/functions/` | Server code for Paystack payments and automatic texts |
 | `src/components/Ring.tsx` | The ring of member beads |
-| `src/components/WhatsAppButton.tsx` | One-tap WhatsApp reminder to one person |
+| `src/components/RemindButton.tsx` | Reminds one person by WhatsApp or text |
 | `public/circle-*.svg` | Logo files. The in-app logo is the `Logo` component in `src/components/ui.tsx` |
 | `src/screens/` | Tabs: Home, Unpaid, Settings. Others: New circle, Circle detail (+ its sheets), Edit circle, Paywall, Backup |
 | `src/components/TabBar.tsx` | Bottom tab bar and the layout for the three main screens |
 | `src/lib/nav.ts` | Back button helper |
 | `src/index.css` | Design tokens: colors and fonts |
-
-## Charging money
-
-Pro is sold through RevenueCat (`src/lib/pro.ts`). To switch it on:
-
-1. In Google Play Console / App Store Connect, create a monthly and a yearly subscription.
-2. In RevenueCat, add both apps, create an entitlement called `pro`, attach both products,
-   and make an offering (set as current) with a **monthly** and an **annual** package.
-3. Copy `.env.example` to `.env.local` and paste the public SDK keys from RevenueCat.
-4. Run `npm run cap:sync` and test on a phone with a store test account.
-
-Without keys (or in the browser) the app runs in test mode: in `npm run dev`, "Start Pro" just
-switches Pro on locally. A production web build can't buy Pro.
 
 ## Accounts and the cloud copy (Supabase)
 
@@ -67,7 +53,8 @@ The phone's own database stays what the screens read, so the app works offline (
 
 To switch it on:
 
-1. In Supabase, create a project. Open **SQL Editor** and run each file in `supabase/migrations/`, in order (`0001`, then `0002`).
+1. In Supabase, create a project. Open **SQL Editor** and run each file in `supabase/migrations/`, in order (`0001` to `0007`).
+   An existing project needs any files it hasn't run yet **before** the new app version goes live, or syncing fails.
 2. **Authentication > Sign In / Providers > Email**: keep Email on. Sign-in uses a code, not a link.
 3. **Authentication > Emails > Templates**: in both **Magic Link** and **Confirm signup**, add the code to the
    message, e.g. `<p>Your Circle code: <strong>{{ .Token }}</strong></p>`.
@@ -81,20 +68,83 @@ Before real users sign in, add your own email sender under **Authentication > Em
 
 Without the two values the app runs as before, with no Account option.
 
-## Member links (read-only page for members)
+## Member links
 
 From a circle's ⋯ menu, **Member link** makes a link members can open in any browser. They see the round,
 who has paid, the schedule, what's owed and the history, but never phone numbers, photos or payment references.
-The database builds that trimmed view (`get_shared_circle` in `supabase/migrations/0003_member_links.sql`);
+They can also tap **I've paid**; the organizer sees it under **To confirm**, and nothing is recorded until they confirm.
+The database builds that trimmed view and checks every report (`supabase/migrations/0005_member_reports.sql`);
 the page itself is `view.html` + `src/view/`, a separate small page from the organizer app.
 
-To switch it on:
+## Put it online (Vercel)
 
-1. Run `supabase/migrations/0003_member_links.sql` in Supabase's SQL Editor.
-2. Put the project on GitHub, then in Vercel: **Add New > Project > Import** the repository.
-   Vercel detects Vite. Under **Environment Variables** add `VITE_SUPABASE_URL`,
-   `VITE_SUPABASE_PUBLISHABLE_KEY` and `VITE_SHARE_BASE_URL` (the site's address, e.g. `https://circle-xyz.vercel.app`).
-3. Put the same `VITE_SHARE_BASE_URL` in `.env.local` and restart `npm run dev`.
+1. In Vercel: **Add New > Project > Import** the GitHub repository. Vercel detects Vite.
+2. Under **Environment Variables** add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`, then deploy.
 
-For testing on this computer only, `VITE_SHARE_BASE_URL=http://localhost:5173` works: `npm run dev` serves `/v/<token>` too.
-`vercel.json` sends `/v/<token>` to the member page on Vercel.
+`vercel.json` sends `/v/<token>` to the member page.
+
+## Charging for Pro (Paystack)
+
+One payment adds a month or a year of Pro, by mobile money or card. Nothing renews by itself, because mobile money
+can't be charged again automatically. The site must be online first, and migration `0006` must have run.
+
+1. Open a Paystack account. Its **test** keys work at once; live payments need business verification.
+2. Put the server code on your Supabase project. The project ref is in the project's address.
+
+   ```bash
+   npx supabase login
+   npx supabase link --project-ref YOUR_PROJECT_REF
+   npx supabase functions deploy
+   ```
+
+3. In Supabase, under **Edge Functions > Secrets**, add `PAYSTACK_SECRET_KEY` (from Paystack: Settings >
+   API Keys & Webhooks) and `SITE_URL` (the app's address, e.g. `https://circle-xyz.vercel.app`).
+   Never put the Paystack secret key in `.env.local` or in a `VITE_` value.
+4. In Paystack, set the **Webhook URL** to `https://YOUR_PROJECT_REF.supabase.co/functions/v1/paystack-webhook`.
+   Test and live mode each have their own.
+5. Make a test payment. When it works, swap the secret for the **live** key and set the live webhook.
+
+Prices are in the `pro_prices` table, in pesewas (2000 = GH₵20). Change one in the SQL Editor:
+`update public.pro_prices set amount_minor = 3000 where plan = 'monthly';`
+
+Without Supabase, "Get Pro" in `npm run dev` just switches Pro on for 30 days, for testing.
+
+## Automatic texts (Africa's Talking)
+
+Organizers with Pro can have Circle text people who still owe: once the day before collection (or on the day), and
+once if they're late. Members with a waiting "I've paid" report aren't texted. Only Ghana mobile numbers get texts, each organizer has a
+monthly limit, and the same reminder never goes out twice. Members' numbers are sent to Africa's Talking to do this.
+
+1. Run migration `0007`, then deploy the functions: `npx supabase functions deploy`.
+2. In Supabase, under **Edge Functions > Secrets**, add:
+
+   | Name | Testing | Live |
+   |---|---|---|
+   | `AT_USERNAME` | `sandbox` | your Africa's Talking app's username |
+   | `AT_API_KEY` | the sandbox app's key | the live app's key |
+   | `AT_SENDER_ID` | leave out | your approved sender name |
+
+3. Start it every morning at 9:00 and again at 10:00 (Ghana time) in case the first run had a problem. In the SQL Editor:
+
+   ```sql
+   create extension if not exists pg_cron;
+   create extension if not exists pg_net;
+
+   select cron.schedule('sms-reminders', '0 9,10 * * *', $$
+     select net.http_post(
+       url := 'https://YOUR_PROJECT_REF.supabase.co/functions/v1/sms-send',
+       headers := jsonb_build_object('x-run-token', (select token from public.sms_runner)),
+       body := '{}'::jsonb,
+       timeout_milliseconds := 60000
+     );
+   $$);
+   ```
+
+4. Switch the feature on. Until then the app hides it and nothing is sent:
+   `update public.sms_settings set enabled = true;`
+
+To try it without waiting for the morning, run the `select net.http_post(...)` part by itself.
+**Edge Functions > sms-send > Logs** shows how many texts went out, or what's wrong with the account.
+
+- Stop every text at once: `update public.sms_settings set enabled = false;`
+- Change the limit: `update public.sms_settings set monthly_limit = 200;`

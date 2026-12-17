@@ -1,18 +1,21 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Check, ChevronRight, CloudUpload, DatabaseBackup, Sparkles } from 'lucide-react'
+import { ChevronRight, CloudUpload, DatabaseBackup, Download, Sparkles } from 'lucide-react'
 import { lastBackupAt } from '../lib/backup'
-import { usePro } from '../lib/pro'
+import { useProUntil } from '../lib/pro'
+import { install, useInstallWay } from '../lib/install'
 import { supabase, useAccount } from '../lib/cloud'
 import { BRAND } from '../lib/theme'
 import { PatternBand } from '../components/Art'
+import { IPhoneSteps } from '../components/InstallCard'
 import { Logo, PageTitle } from '../components/ui'
 
 const formatDate = (time: number) =>
   new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
 export default function Settings() {
-  const pro = usePro()
+  const proUntil = useProUntil()
+  const installWay = useInstallWay()
   const lastSaved = lastBackupAt()
   const account = useAccount()
 
@@ -27,18 +30,29 @@ export default function Settings() {
 
       <ul className="mx-5 mt-8 overflow-hidden rounded-[22px] bg-surface">
         <li className="border-b-2 border-page">
-          {pro ? (
-            <Row icon={<Sparkles size={20} />} title="Circle Pro" detail="Active">
-              <Check size={20} className="text-(--t-text)" aria-hidden />
+          <Link to="/pro" className="block active:bg-line">
+            <Row
+              icon={<Sparkles size={20} />}
+              title={proUntil ? 'Circle Pro' : 'Go Pro'}
+              detail={proUntil ? `Until ${formatDate(proUntil)}` : 'More circles and statements'}
+            >
+              <ChevronRight size={20} className="text-ink-faint" aria-hidden />
             </Row>
-          ) : (
-            <Link to="/pro" className="block active:bg-line">
-              <Row icon={<Sparkles size={20} />} title="Go Pro" detail="More circles, reminders, statements">
-                <ChevronRight size={20} className="text-ink-faint" aria-hidden />
-              </Row>
-            </Link>
-          )}
+          </Link>
         </li>
+        {installWay && (
+          <li className="border-b-2 border-page">
+            {installWay === 'button' ? (
+              <button onClick={install} className="block w-full text-left active:bg-line">
+                <Row icon={<Download size={20} />} title="Install Circle" detail="Put it on your home screen">
+                  <ChevronRight size={20} className="text-ink-faint" aria-hidden />
+                </Row>
+              </button>
+            ) : (
+              <Row icon={<Download size={20} />} title="Install Circle" detail={<IPhoneSteps />}>{null}</Row>
+            )}
+          </li>
+        )}
         {supabase && (
           <li className="border-b-2 border-page">
             <Link to="/account" className="block active:bg-line">
@@ -74,7 +88,7 @@ export default function Settings() {
   )
 }
 
-interface RowProps { icon: ReactNode; title: string; detail: string; warn?: boolean; children: ReactNode }
+interface RowProps { icon: ReactNode; title: string; detail: ReactNode; warn?: boolean; children: ReactNode }
 
 function Row({ icon, title, detail, warn = false, children }: RowProps) {
   return (

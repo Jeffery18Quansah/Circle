@@ -1,15 +1,15 @@
 import { supabase } from './cloud'
 
 /**
- * Read-only member links (organizer side). The database makes the token and serves the member view;
+ * Member links (organizer side). The database makes the token and serves the member view;
  * see supabase/migrations/0003_member_links.sql and the member page in src/view.
  */
 
-// The site that hosts the member page, e.g. https://circle-xyz.vercel.app
-const BASE_URL = import.meta.env.VITE_SHARE_BASE_URL?.replace(/\/+$/, '')
+// The member page is on the same site as the app. VITE_SHARE_BASE_URL can point links somewhere else.
+const BASE_URL = (import.meta.env.VITE_SHARE_BASE_URL || window.location.origin).replace(/\/+$/, '')
 
-/** Member links need the cloud copy and a site to point to. */
-export const memberLinksAvailable = Boolean(supabase && BASE_URL)
+/** Member links need the cloud copy. */
+export const memberLinksAvailable = supabase !== null
 
 export const memberLinkUrl = (token: string) => `${BASE_URL}/v/${token}`
 

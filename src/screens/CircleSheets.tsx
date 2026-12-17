@@ -1,14 +1,17 @@
 // Bottom sheets used only by the circle screen (CircleDetail).
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Camera, Check, Copy, Link2, Link2Off, Receipt, Send } from 'lucide-react'
 import { createMemberLink, getMemberLink, turnOffMemberLink } from '../lib/share-links'
 import { db, type Member, type Payment } from '../lib/db'
 import {
-  dueDate, firstName, formatDay, formatMoney, paymentId, setProof, statementText, takesPartIn, type Snapshot,
+  dueDate, feeLabel, firstName, formatDay, formatMoney, paymentId, payoutSplit, personalReminderText,
+  recordPayment, setFine, setLanguage, setProof,
+  shareCaption, statementText, swapTurns, takesPartIn, turnName, type Snapshot,
 } from '../lib/circle'
+import { LANGUAGES, WORDS } from '../lib/messages'
 import { compressImage } from '../lib/photo'
-import { shareText } from '../lib/native'
+import { shareText } from '../lib/device'
 import { CalabashShape, Coin } from '../components/Art'
 import { Button, Field, IconButton, Sheet, inputClass } from '../components/ui'
 
@@ -32,25 +35,35 @@ interface PayoutSheetProps {
 
 /** Confirms a payout. If some people haven't paid, they stay on the Unpaid list. */
 export function PayoutSheet({ open, onClose, snapshot: s, onPayOut }: PayoutSheetProps) {
-  const { circle, members, unpaid } = s
-  const round = Math.min(circle.currentRound, members.length - 1)
-  const recipient = members[round]
-  if (!recipient) return null
-  const next = members[round + 1]
-  const pot = formatMoney(circle.amount * members.length, circle.currency)
+  const { circle, unpaid, ledger } = s
+  const round = Math.min(circle.currentRound, ledger.rounds - 1)
+  const turn = ledger.turns[round]
+  if (!turn) return null
+  const next = ledger.turns[round + 1]
+  const split = payoutSplit(circle, ledger.pot, turn.holders.length)
+  const money = (x: number) => formatMoney(x, circle.currency)
+  const shared = turn.holders.length > 1
 
   return (
     <Sheet open={open} onClose={onClose} label="Pay out">
       <PayoutArt />
-      <h2 className="mt-4 font-display text-[26px] font-bold">Pay {pot} to {firstName(recipient.name)}?</h2>
+      <h2 className="mt-4 font-display text-[26px] font-bold">Pay {money(split.net)} to {turnName(turn, firstName)}?</h2>
+      {(split.fee > 0 || shared) && (
+        <dl className="tnum mt-3 space-y-1 rounded-2xl bg-surface p-4 text-[15px]">
+          <Row label="Pot" value={money(ledger.pot)} />
+          {split.fee > 0 && <Row label={`Organizer's cut (${feeLabel(circle, circle.currency)})`} value={`− ${money(split.fee)}`} />}
+          {split.fee > 0 && <Row label="Paid out" value={money(split.net)} strong />}
+          {shared && turn.holders.map((h) => <Row key={h.id} label={firstName(h.name)} value={money(split.each)} />)}
+        </dl>
+      )}
       {unpaid.length > 0 ? (
-        <p className="mt-1.5 text-[16px] text-ink-soft">
+        <p className="mt-3 text-[16px] text-ink-soft">
           <strong className="text-ink">{nameList(unpaid.map((m) => firstName(m.name)))}</strong>{' '}
-          {unpaid.length === 1 ? "hasn't" : "haven't"} paid yet. They'll stay on the Unpaid list.
+          {unpaid.length === 1 ? "hasn't" : "haven't"} paid in full yet. They'll stay on the Unpaid list.
         </p>
       ) : (
-        <p className="mt-1.5 text-[16px] text-ink-soft">
-          {next ? `Next up: ${firstName(next.name)}, round ${round + 2}.` : 'Last round. The circle will be complete.'}
+        <p className="mt-3 text-[16px] text-ink-soft">
+          {next ? `Next up: ${turnName(next, firstName)}, round ${round + 2}.` : 'Last round. The circle will be complete.'}
         </p>
       )}
 
@@ -100,37 +113,43 @@ interface RoundSheetProps {
 export function RoundSheet({ round, onClose, snapshot: s, onToggle, onProof }: RoundSheetProps) {
   const r = round ?? 0
   const payout = s.payouts.find((p) => p.round === r)
-  const recipient = s.everyone.find((m) => m.id === payout?.memberId) ?? s.members[r]
+  const turn = s.ledger.turns[r]
   const payments = new Map(s.payments.filter((p) => p.round === r).map((p) => [p.memberId, p]))
+  const money = (x: number) => formatMoney(x, s.circle.currency)
 
   return (
     <Sheet open={round !== null} onClose={onClose} label={`Round ${r + 1}`}>
       <h2 className="font-display text-[24px] font-bold">Round {r + 1}</h2>
       <p className="mt-1 text-[15px] text-ink-soft">
-        {recipient ? firstName(recipient.name) : 'Paid out'}
-        {payout ? `, ${formatMoney(payout.amount, s.circle.currency)} on ${formatDay(new Date(payout.paidAt))}` : `, ${formatDay(dueDate(s.circle, r))}`}
+        {turn ? turnName(turn, firstName) : 'Paid out'}
+        {payout ? `, ${money(payout.amount)} on ${formatDay(new Date(payout.paidAt))}` : `, ${formatDay(dueDate(s.circle, r))}`}
+        {payout?.fee ? ` (after ${money(payout.fee)} fee)` : ''}
       </p>
       <ul className="mt-4 overflow-hidden rounded-[22px] bg-surface">
         {s.everyone.filter((m) => takesPartIn(m, r)).map((m) => {
           const payment = payments.get(m.id)
+          const d = s.ledger.due(m, r)
+          const full = d.balance <= 0
           return (
             <li key={m.id} className="flex items-center border-b-2 border-page pr-1 last:border-0">
               <button
                 onClick={() => onToggle(r, m)}
-                aria-pressed={!!payment}
+                aria-pressed={full}
                 className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2 pl-4 pr-2 text-left transition active:bg-line"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[16px] font-medium">{m.name}</span>
-                  <span className={`block truncate text-[13px] ${payment ? 'text-ink-soft' : 'font-semibold text-late'}`}>
-                    {payment ? paidCaption(payment) : 'Not paid'}
+                  <span className={`block truncate text-[13px] ${full ? 'text-ink-soft' : 'font-semibold text-late'}`}>
+                    {full && payment ? paidCaption(payment, d.fine ? `incl. ${money(d.fine)} fine` : '')
+                      : d.paid > 0 ? `${money(d.paid)} of ${money(d.due)} paid`
+                      : d.fine ? `Not paid · ${money(d.fine)} fine` : 'Not paid'}
                   </span>
                 </span>
-                <span className={`grid size-7 shrink-0 place-items-center rounded-full ${payment ? 'bg-(--t) text-(--t-on)' : 'bg-page ring-2 ring-line'}`}>
-                  {payment && <Check size={14} strokeWidth={3} />}
+                <span className={`grid size-7 shrink-0 place-items-center rounded-full ${full ? 'bg-(--t) text-(--t-on)' : 'bg-page ring-2 ring-line'}`}>
+                  {full && <Check size={14} strokeWidth={3} />}
                 </span>
               </button>
-              {payment && <ProofButton payment={payment} name={m.name} onClick={() => onProof(r, m)} />}
+              {payment && d.paid > 0 && <ProofButton payment={payment} name={m.name} onClick={() => onProof(r, m)} />}
             </li>
           )
         })}
@@ -144,8 +163,8 @@ export function RoundSheet({ round, onClose, snapshot: s, onToggle, onProof }: R
 }
 
 /** "Paid 3 Mar · Ref 4471 · Photo" */
-const paidCaption = (p: Payment) =>
-  [`Paid ${formatDay(new Date(p.paidAt))}`, p.reference && `Ref ${p.reference}`, p.hasPhoto && 'Photo']
+const paidCaption = (p: Payment, extra = '') =>
+  [`Paid ${formatDay(new Date(p.paidAt))}`, extra, p.reference && `Ref ${p.reference}`, p.hasPhoto && 'Photo']
     .filter(Boolean)
     .join(' · ')
 
@@ -209,15 +228,16 @@ function ProofForm({ target, snapshot: s, onDone }: ProofFormProps) {
       .finally(() => setSaving(false))
   }
 
-  if (!payment) {
-    return <p className="pb-6 text-[16px] text-ink-soft">{firstName(member.name)} isn't marked paid for round {round + 1}.</p>
+  const paid = s.ledger.due(member, round).paid
+  if (!payment || paid <= 0) {
+    return <p className="pb-6 text-[16px] text-ink-soft">{firstName(member.name)} hasn't paid anything for round {round + 1} yet.</p>
   }
 
   return (
     <>
       <h2 className="font-display text-[24px] font-bold">Proof of payment</h2>
       <p className="mt-1 text-[15px] text-ink-soft">
-        {member.name}, round {round + 1} · {formatMoney(payment.amount ?? s.circle.amount, s.circle.currency)}
+        {member.name}, round {round + 1} · {formatMoney(paid, s.circle.currency)}
       </p>
 
       <div className="mt-5 space-y-5">
@@ -343,7 +363,7 @@ interface MemberLinkSheetProps {
   onLinkChange: (link: string | null) => void // keeps the circle screen's share messages up to date
 }
 
-/** Make, share or turn off the circle's read-only link for members. */
+/** Make, share or turn off the circle's link for members. */
 export function MemberLinkSheet({ open, onClose, ...rest }: MemberLinkSheetProps) {
   return (
     <Sheet open={open} onClose={onClose} label="Member link">
@@ -398,6 +418,7 @@ function MemberLinkBody({
       <h2 className="font-display text-[24px] font-bold">Member link</h2>
       <p className="mt-1 text-[15px] text-ink-soft">
         Members can follow the circle from a link: who has paid, the schedule and the history.
+        They can also tell you when they've paid, and you confirm it.
         Phone numbers, photos and references stay private.
       </p>
 
@@ -451,6 +472,41 @@ function MemberLinkBody({
   )
 }
 
+// ---------- reminder language ----------
+
+interface LanguageSheetProps { open: boolean; onClose: () => void; snapshot: Snapshot }
+
+/** Picks the language of the reminders an organizer sends by hand, with an example to check first. */
+export function LanguageSheet({ open, onClose, snapshot: s }: LanguageSheetProps) {
+  const chosen = s.circle.language ?? 'en'
+  const example = s.unpaid[0] ?? s.members[0]
+  return (
+    <Sheet open={open} onClose={onClose} label="Reminder language">
+      <h2 className="font-display text-[24px] font-bold">Reminder language</h2>
+      <p className="mt-1 text-[15px] text-ink-soft">For the reminders you send yourself. The app stays in English.</p>
+      <div className="mt-4 flex flex-wrap gap-2" role="radiogroup" aria-label="Language">
+        {LANGUAGES.map((l) => (
+          <button
+            key={l} role="radio" aria-checked={chosen === l} onClick={() => setLanguage(s.circle.id, l)}
+            className={`h-11 rounded-full px-5 text-[16px] font-semibold transition ${chosen === l ? 'bg-(--t) text-(--t-on)' : 'bg-surface'}`}
+          >
+            {WORDS[l].label}
+          </button>
+        ))}
+      </div>
+      {example && (
+        <>
+          <h3 className="mt-6 text-[14px] font-semibold text-ink-soft">Example</h3>
+          <p className="mt-2 whitespace-pre-line rounded-2xl bg-surface p-4 text-[16px]">{personalReminderText(s, example)}</p>
+        </>
+      )}
+      <div className="mt-4 pb-2">
+        <Button variant="ghost" className="w-full" onClick={onClose}>Done</Button>
+      </div>
+    </Sheet>
+  )
+}
+
 // ---------- statements ----------
 
 interface StatementsSheetProps { open: boolean; onClose: () => void; snapshot: Snapshot }
@@ -479,5 +535,199 @@ export function StatementsSheet({ open, onClose, snapshot: s }: StatementsSheetP
         <Button variant="ghost" className="w-full" onClick={onClose}>Done</Button>
       </div>
     </Sheet>
+  )
+}
+
+// ---------- one person's payment ----------
+
+/** A label and an amount on one line, for the small money breakdowns. */
+function Row({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className={`flex justify-between gap-3 ${strong ? 'font-semibold text-ink' : 'text-ink-soft'}`}>
+      <dt>{label}</dt>
+      <dd className="text-ink">{value}</dd>
+    </div>
+  )
+}
+
+interface PaymentSheetProps {
+  target: PaymentTarget | null
+  onClose: () => void
+  snapshot: Snapshot
+  onProof: (target: PaymentTarget) => void
+  onNotPaid: (target: PaymentTarget) => void
+  onSaved: (message: string) => void
+}
+
+/** Pay the rest, record part of it, add a late fine, or attach proof. */
+export function PaymentSheet({ target, onClose, snapshot: s, ...rest }: PaymentSheetProps) {
+  return (
+    <Sheet open={target !== null} onClose={onClose} label="Payment">
+      {target && <PaymentForm key={`${target.round}:${target.member.id}`} target={target} snapshot={s} onDone={onClose} {...rest} />}
+    </Sheet>
+  )
+}
+
+/** Keeps only digits and one decimal point. */
+const moneyInput = (v: string) => v.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1')
+
+function PaymentForm({
+  target, snapshot: s, onDone, onProof, onNotPaid, onSaved,
+}: Omit<PaymentSheetProps, 'target' | 'onClose'> & { target: PaymentTarget; onDone: () => void }) {
+  const { round, member } = target
+  const c = s.circle
+  const d = s.ledger.due(member, round)
+  const money = (x: number) => formatMoney(x, c.currency)
+  const [part, setPart] = useState('')
+  const [fine, setFineAmount] = useState(d.fine ? String(d.fine) : '')
+  const [note, setNote] = useState(s.payments.find((p) => p.id === paymentId(c.id, round, member.id))?.fineNote ?? '')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const caption = shareCaption(member, s.ledger.turns, firstName)
+
+  const run = (action: () => Promise<unknown>, done: string) => {
+    setBusy(true)
+    setMessage('')
+    action()
+      .then(() => { onSaved(done); onDone() })
+      .catch((e: Error) => setMessage(e.message))
+      .finally(() => setBusy(false))
+  }
+
+  const partAmount = Number(part)
+  const fineAmount = Number(fine)
+
+  return (
+    <>
+      <h2 className="font-display text-[24px] font-bold">{member.name}</h2>
+      <p className="mt-1 text-[15px] text-ink-soft">Round {round + 1}{caption ? ` · ${caption}` : ''}</p>
+
+      <dl className="tnum mt-4 space-y-1 rounded-2xl bg-surface p-4 text-[15px]">
+        <Row label="Contribution" value={money(d.base)} />
+        {d.fine > 0 && <Row label="Fine" value={money(d.fine)} />}
+        <Row label="Paid" value={money(d.paid)} />
+        <Row label={d.balance < 0 ? 'Paid extra' : 'Still to pay'} value={money(Math.abs(d.balance))} strong />
+      </dl>
+
+      <div className="mt-5 space-y-5">
+        {d.balance > 0 && (
+          <Button className="w-full" disabled={busy} onClick={() => run(() => recordPayment(c, round, member, d.balance), `${firstName(member.name)} paid in full`)}>
+            <Check size={18} /> Paid the rest · {money(d.balance)}
+          </Button>
+        )}
+
+        <Group title="Record a part payment">
+          <form className="flex gap-2" onSubmit={(e) => {
+            e.preventDefault()
+            if (partAmount > 0) run(() => recordPayment(c, round, member, partAmount), `${money(partAmount)} recorded for ${firstName(member.name)}`)
+          }}>
+            <input
+              className={`${inputClass} tnum`} inputMode="decimal" value={part} placeholder="Amount"
+              onChange={(e) => setPart(moneyInput(e.target.value))} aria-label="Part payment amount"
+            />
+            <Button type="submit" variant="secondary" className="!px-5" disabled={busy || !(partAmount > 0)}>Add</Button>
+          </form>
+        </Group>
+
+        <Group title="Late fine" hint="Adds to what they owe for this round. Goes to the organizer.">
+          <form className="space-y-2" onSubmit={(e) => {
+            e.preventDefault()
+            run(() => setFine(c, round, member, fineAmount, note), fineAmount > 0 ? 'Fine saved' : 'Fine removed')
+          }}>
+            <div className="flex gap-2">
+              <input
+                className={`${inputClass} tnum`} inputMode="decimal" value={fine} placeholder="Amount"
+                onChange={(e) => setFineAmount(moneyInput(e.target.value))} aria-label="Fine amount"
+              />
+              <Button type="submit" variant="secondary" className="!px-5" disabled={busy || (!(fineAmount > 0) && !d.fine)}>
+                {fineAmount > 0 || !d.fine ? 'Save' : 'Remove'}
+              </Button>
+            </div>
+            <input className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Reason (optional)" aria-label="Fine reason" />
+          </form>
+        </Group>
+      </div>
+
+      {message && <p role="alert" className="mt-4 text-[15px] font-semibold text-late">{message}</p>}
+
+      <div className="mt-6 flex flex-col gap-2 pb-2">
+        {d.paid > 0 && (
+          <>
+            <Button variant="secondary" onClick={() => { onDone(); onProof(target) }}><Receipt size={18} /> Proof of payment</Button>
+            <Button variant="ghost" className="!text-late" onClick={() => { onDone(); onNotPaid(target) }}>Mark not paid</Button>
+          </>
+        )}
+        <Button variant="ghost" onClick={onDone}>Close</Button>
+      </div>
+    </>
+  )
+}
+
+/** A titled group of controls (not a <label>, since it holds a whole form). */
+function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={title}>
+      <span className="mb-2 block text-[15px] font-semibold text-ink">{title}</span>
+      {children}
+      {hint && <span className="mt-2 block text-[14px] text-ink-soft">{hint}</span>}
+    </div>
+  )
+}
+
+// ---------- swapping turns ----------
+
+interface SwapSheetProps { open: boolean; onClose: () => void; snapshot: Snapshot; onSwapped: (a: number, b: number) => void }
+
+/** Pick two turns still to come and swap who collects in them. */
+export function SwapSheet({ open, onClose, snapshot: s, onSwapped }: SwapSheetProps) {
+  return (
+    <Sheet open={open} onClose={onClose} label="Swap turns">
+      {open && <SwapForm snapshot={s} onDone={onClose} onSwapped={onSwapped} />}
+    </Sheet>
+  )
+}
+
+function SwapForm({ snapshot: s, onDone, onSwapped }: { snapshot: Snapshot; onDone: () => void; onSwapped: SwapSheetProps['onSwapped'] }) {
+  const [first, setFirst] = useState<number | null>(null)
+  const [message, setMessage] = useState('')
+  const upcoming = s.ledger.turns.filter((t) => t.round >= s.circle.currentRound)
+
+  const pick = (round: number) => {
+    if (first === null) return setFirst(round)
+    if (first === round) return setFirst(null)
+    swapTurns(s.circle, first, round)
+      .then(() => { onSwapped(first, round); onDone() })
+      .catch((e: Error) => setMessage(e.message))
+  }
+
+  return (
+    <>
+      <h2 className="font-display text-[24px] font-bold">Swap turns</h2>
+      <p className="mt-1 text-[15px] text-ink-soft">
+        {first === null ? 'Pick the first turn.' : `Now pick who swaps with ${turnName(s.ledger.turns.find((t) => t.round === first), firstName)}.`}
+      </p>
+      <ul className="mt-4 overflow-hidden rounded-[22px] bg-surface">
+        {upcoming.map((t) => (
+          <li key={t.round} className="border-b-2 border-page last:border-0">
+            <button
+              onClick={() => pick(t.round)}
+              aria-pressed={first === t.round}
+              className={`flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left transition active:bg-line ${first === t.round ? 'bg-(--t-soft)' : ''}`}
+            >
+              <span className="tnum grid size-8 shrink-0 place-items-center rounded-full bg-page text-[13px] font-bold text-ink-soft">{t.round + 1}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[16px] font-medium">{turnName(t)}</span>
+                <span className="block text-[13px] text-ink-soft">{formatDay(dueDate(s.circle, t.round))}</span>
+              </span>
+              {first === t.round && <Check size={18} className="text-(--t-text)" />}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {message && <p role="alert" className="mt-4 text-[15px] font-semibold text-late">{message}</p>}
+      <div className="mt-4 pb-2">
+        <Button variant="ghost" className="w-full" onClick={onDone}>Cancel</Button>
+      </div>
+    </>
   )
 }

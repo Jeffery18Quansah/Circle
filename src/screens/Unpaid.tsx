@@ -1,18 +1,15 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link } from 'react-router-dom'
 import { BellRing, ChevronRight } from 'lucide-react'
-import type { Member } from '../lib/db'
 import {
-  daysUntil, dueDate, firstName, formatMoney, loadAllSnapshots, relativeDue, reminderText, togglePayment,
-  type Snapshot,
+  daysUntil, dueDate, firstName, formatMoney, getPayment, loadAllSnapshots, relativeDue, reminderText, restorePayment,
+  round2, splitOwed, togglePayment, type Due, type Snapshot,
 } from '../lib/circle'
 import { BRAND, getTheme, themeVars } from '../lib/theme'
-import { shareText, tap } from '../lib/native'
+import { shareText, tap } from '../lib/device'
 import { Calabash, PatternBand } from '../components/Art'
-import { WhatsAppButton } from '../components/WhatsAppButton'
+import { RemindButton } from '../components/RemindButton'
 import { MarkPaidButton, PageTitle, Toast, useToast } from '../components/ui'
-
-interface Due { member: Member; round: number }
 
 /** Everyone still owing, across all circles, soonest collection first. */
 export default function Unpaid() {
@@ -53,8 +50,9 @@ export default function Unpaid() {
               snapshot={s}
               onPaid={async (d) => {
                 tap()
+                const before = await getPayment(s.circle, d.round, d.member)
                 await togglePayment(s.circle, d.round, d.member)
-                toast.show(`${firstName(d.member.name)} marked paid`, () => togglePayment(s.circle, d.round, d.member))
+                toast.show(`${firstName(d.member.name)} marked paid`, () => restorePayment(s.circle, d.round, d.member, before))
               }}
             />
           ))}
@@ -70,8 +68,10 @@ interface CircleGroupProps { snapshot: Snapshot; onPaid: (d: Due) => void }
 
 function CircleGroup({ snapshot: s, onPaid }: CircleGroupProps) {
   const c = s.circle
-  const dues: Due[] = [...s.owed, ...s.unpaid.map((member) => ({ member, round: c.currentRound }))]
-  const total = formatMoney(dues.length * c.amount, c.currency)
+  // People who have already collected come first: they're the ones most worth chasing.
+  const { collected, waiting } = splitOwed(s.ledger, c.currentRound)
+  const dues: Due[] = [...collected, ...waiting, ...s.ledger.thisRound.filter((d) => d.balance > 0)]
+  const total = formatMoney(round2(dues.reduce((sum, d) => sum + d.balance, 0)), c.currency)
 
   return (
     <section style={themeVars(getTheme(c.color))} aria-label={c.name}>
@@ -91,12 +91,17 @@ function CircleGroup({ snapshot: s, onPaid }: CircleGroupProps) {
           return (
             <li key={`${d.round}:${d.member.id}`} className="flex min-h-15 items-center gap-2 border-b-2 border-page py-2 pl-4 pr-3 last:border-0">
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[16px] font-medium">{d.member.name}</span>
+                <span className="flex items-center gap-2">
+                  <span className="truncate text-[16px] font-medium">{d.member.name}</span>
+                  {collected.includes(d) && (
+                    <span className="shrink-0 rounded-full bg-late px-2 py-0.5 text-[12px] font-bold text-white dark:text-page">Collected</span>
+                  )}
+                </span>
                 <span className={`block text-[13px] ${late ? 'font-semibold text-late' : 'text-ink-soft'}`}>
-                  Round {d.round + 1} · {relativeDue(due)}
+                  Round {d.round + 1} · {formatMoney(d.balance, c.currency)}{d.paid > 0 && ' left'} · {relativeDue(due)}
                 </span>
               </span>
-              <WhatsAppButton snapshot={s} member={d.member} />
+              <RemindButton snapshot={s} member={d.member} />
               <MarkPaidButton name={d.member.name} round={d.round} onClick={() => onPaid(d)} />
             </li>
           )
@@ -104,7 +109,7 @@ function CircleGroup({ snapshot: s, onPaid }: CircleGroupProps) {
       </ul>
 
       <button
-        onClick={() => shareText(reminderText(c, s.unpaid, s.owed))}
+        onClick={() => shareText(reminderText(s))}
         className="mt-2 flex h-11 items-center gap-2 rounded-full px-3 text-[15px] font-semibold text-ink active:bg-surface"
       >
         <BellRing size={17} className="text-(--t-text)" /> Remind {dues.length === 1 ? firstName(dues[0].member.name) : 'everyone'}

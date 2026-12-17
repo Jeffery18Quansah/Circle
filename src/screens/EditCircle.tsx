@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Reorder, useDragControls } from 'motion/react'
-import { ArrowLeft, Check, GripVertical, UserPlus, X } from 'lucide-react'
-import { db, type Circle } from '../lib/db'
-import { MAX_MEMBERS, currencySymbol, dueDate, firstName, formatDay, loadSnapshot, updateCircle, uid } from '../lib/circle'
+import { ArrowLeft, UserPlus } from 'lucide-react'
+import { db, type Circle, type FeeType } from '../lib/db'
+import {
+  MAX_MEMBERS, currencySymbol, dueDate, formatDay, loadSnapshot, updateCircle, uid,
+} from '../lib/circle'
 import { getTheme, themeVars } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import { cancelRoundReminder, pushBackHandler, scheduleRoundReminder, success, tap } from '../lib/native'
+import { pushBackHandler, success, tap } from '../lib/device'
 import { PatternBand } from '../components/Art'
 import { ThemePicker } from '../components/ThemePicker'
+import { FeeField, feeToSave } from '../components/FeeField'
+import { TurnList, type PersonDraft, type TurnDraft } from '../components/TurnList'
 import { Button, Field, IconButton, Sheet, inputClass } from '../components/ui'
 
-interface Draft { id: string; name: string; phone: string }
-
 /** One string for the whole form, so "has anything changed?" is a simple comparison. */
-const formKey = (name: string, amount: string, themeKey: string, collected: Draft[], waiting: Draft[]) =>
-  JSON.stringify([name, amount, themeKey, collected, waiting])
+const formKey = (...parts: unknown[]) => JSON.stringify(parts)
 
 export default function EditCircle() {
   const { id = '' } = useParams()
@@ -24,8 +24,10 @@ export default function EditCircle() {
   const [name, setName] = useState('')
   const [amount, setAmount] = useState('')
   const [themeKey, setThemeKey] = useState('')
-  const [collected, setCollected] = useState<Draft[]>([]) // already had their turn: fixed in place
-  const [waiting, setWaiting] = useState<Draft[]>([])     // still to collect: can be reordered or removed
+  const [feeType, setFeeType] = useState<FeeType | ''>('')
+  const [feeValue, setFeeValue] = useState('')
+  const [people, setPeople] = useState<PersonDraft[]>([])
+  const [turns, setTurns] = useState<TurnDraft[]>([]) // the payout order; the first currentRound are fixed
   const [newName, setNewName] = useState('')
   const [newPhone, setNewPhone] = useState('')
   const [saving, setSaving] = useState(false)
@@ -33,7 +35,8 @@ export default function EditCircle() {
   const [initial, setInitial] = useState('') // the form as loaded, to spot unsaved changes
   const [confirmLeave, setConfirmLeave] = useState(false)
   const nameInput = useRef<HTMLInputElement>(null)
-  const dirty = initial !== '' && formKey(name, amount, themeKey, collected, waiting) !== initial
+  const turnShape = turns.map((t) => t.holders)
+  const dirty = initial !== '' && formKey(name, amount, themeKey, feeType, feeValue, people, turnShape) !== initial
 
   // Load once into a local draft; nothing is saved until "Save changes".
   useEffect(() => {
@@ -43,21 +46,23 @@ export default function EditCircle() {
           setCircle(null)
           return
         }
-        const drafts = (await loadSnapshot(c)).members.map((m) => ({ id: m.id, name: m.name, phone: m.phone ?? '' }))
-        const done = drafts.slice(0, c.currentRound)
-        const rest = drafts.slice(c.currentRound)
+        const s = await loadSnapshot(c)
+        const drafts = s.members.map((m) => ({ id: m.id, name: m.name, phone: m.phone ?? '' }))
+        const order = s.ledger.turns.map((t) => ({ key: uid(), holders: t.holders.map((h) => h.id) }))
         setCircle(c)
         setName(c.name)
         setAmount(String(c.amount))
         setThemeKey(c.color)
-        setCollected(done)
-        setWaiting(rest)
-        setInitial(formKey(c.name, String(c.amount), c.color, done, rest))
+        setFeeType(c.feeType ?? '')
+        setFeeValue(c.feeValue ? String(c.feeValue) : '')
+        setPeople(drafts)
+        setTurns(order)
+        setInitial(formKey(c.name, String(c.amount), c.color, c.feeType ?? '', c.feeValue ? String(c.feeValue) : '', drafts, order.map((t) => t.holders)))
       })
       .catch(() => setCircle(null))
   }, [id])
 
-  // With unsaved changes, Android's back button asks first instead of leaving.
+  // With unsaved changes, Android's back button asks first instead of leaving (where the browser allows it).
   useEffect(() => {
     if (!dirty) return
     return pushBackHandler(() => setConfirmLeave(true))
@@ -75,29 +80,38 @@ export default function EditCircle() {
 
   const theme = getTheme(themeKey)
   const complete = circle.status === 'complete'
+  const locked = Math.min(circle.currentRound, turns.length)
   const amt = Number(amount)
-  const all = [...collected, ...waiting]
   const problem =
     !name.trim() ? 'Add a name'
     : !(amt > 0) ? 'Enter an amount'
-    : all.some((m) => !m.name.trim()) ? 'Every member needs a name'
-    : all.length < 2 ? 'Add at least 2 members'
-    : !complete && waiting.length === 0 ? 'Keep someone still to collect'
+    : people.some((m) => !m.name.trim()) ? 'Every member needs a name'
+    : turns.length < 2 ? 'Add at least 2 slots'
+    : !complete && turns.length <= locked ? 'Keep someone still to collect'
+    : feeType && !(Number(feeValue) > 0) ? "Enter the organizer's cut"
+    : feeType === 'percent' && Number(feeValue) >= 100 ? 'The cut must be under 100%'
     : null
 
   const leave = () => (dirty ? setConfirmLeave(true) : goBack(navigate, `/c/${id}`))
 
-  const change = (memberId: string, patch: Partial<Draft>) => {
-    setCollected((list) => list.map((m) => (m.id === memberId ? { ...m, ...patch } : m)))
-    setWaiting((list) => list.map((m) => (m.id === memberId ? { ...m, ...patch } : m)))
+  const changePerson = (personId: string, patch: Partial<PersonDraft>) =>
+    setPeople((list) => list.map((m) => (m.id === personId ? { ...m, ...patch } : m)))
+
+  const removePerson = (personId: string) => {
+    setPeople((list) => list.filter((m) => m.id !== personId))
+    setTurns((list) => list
+      .map((t) => ({ ...t, holders: t.holders.filter((h) => h !== personId) }))
+      .filter((t) => t.holders.length > 0))
   }
 
-  const full = all.length >= MAX_MEMBERS
+  const full = turns.length >= MAX_MEMBERS
 
   const addMember = () => {
     const n = newName.trim()
     if (!n || full) return
-    setWaiting((list) => [...list, { id: uid(), name: n, phone: newPhone.trim() }])
+    const person = { id: uid(), name: n, phone: newPhone.trim() }
+    setPeople((list) => [...list, person])
+    setTurns((list) => [...list, { key: uid(), holders: [person.id] }])
     setNewName('')
     setNewPhone('')
     tap()
@@ -108,15 +122,9 @@ export default function EditCircle() {
     if (problem) return
     setSaving(true)
     setError(null)
-    updateCircle(circle, { name, amount: amt, color: themeKey, members: all })
-      .then(async () => {
-        // The reminder text names the recipient and the pot, which may have changed.
-        const recipient = waiting[0]
-        if (!complete && recipient) {
-          const updated = { ...circle, name, amount: amt }
-          await cancelRoundReminder(circle.id, circle.currentRound)
-          await scheduleRoundReminder(updated, circle.currentRound, all.length, firstName(recipient.name))
-        }
+    const fee = feeToSave(feeType, feeValue)
+    updateCircle(circle, { name, amount: amt, color: themeKey, ...fee, people, turns: turns.map((t) => t.holders) })
+      .then(() => {
         success()
         goBack(navigate, `/c/${circle.id}`)
       })
@@ -141,8 +149,8 @@ export default function EditCircle() {
         </Field>
 
         <Field
-          label="Each person pays"
-          hint={complete ? 'Used for the next cycle.' : 'Applies from this round on.'}
+          label="Each slot pays"
+          hint={complete ? 'Used for the next cycle.' : 'Applies from this round on. Two slots pay double; a shared slot pays half each.'}
         >
           <div className="relative">
             <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-display text-[20px] font-semibold text-ink-soft">
@@ -157,39 +165,31 @@ export default function EditCircle() {
           </div>
         </Field>
 
+        <FeeField
+          feeType={feeType} feeValue={feeValue} currency={circle.currency}
+          onChange={(t, v) => { setFeeType(t); setFeeValue(v) }}
+        />
+
         <ThemePicker value={themeKey} onChange={setThemeKey} />
 
         <section aria-labelledby="members-title">
-          <h2 id="members-title" className="text-[15px] font-semibold">Members</h2>
+          <h2 id="members-title" className="text-[15px] font-semibold">Slots</h2>
           <p className="mb-3 mt-1 text-[14px] text-ink-soft">
-            {complete ? 'Everyone has collected. Only names can change.' : 'Drag to swap turns.'}
+            {complete
+              ? 'Everyone has collected. Only names can change.'
+              : 'Drag to swap turns. Tap ⋯ to edit a name, give someone a second slot, or share a slot.'}
           </p>
 
-          {collected.length > 0 && (
-            <ul className="mb-2 space-y-2">
-              {collected.map((m, i) => (
-                <li key={m.id} className="flex min-h-16 items-center gap-3 rounded-2xl bg-surface pl-4 pr-4">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-full bg-(--t) text-(--t-on)" title={`Collected in round ${i + 1}`}>
-                    <Check size={15} strokeWidth={3} />
-                  </span>
-                  <MemberFields member={m} onChange={(patch) => change(m.id, patch)} caption="Collected" />
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <Reorder.Group axis="y" values={waiting} onReorder={setWaiting} className="space-y-2">
-            {waiting.map((m, i) => (
-              <WaitingItem
-                key={m.id}
-                item={m}
-                position={collected.length + i}
-                date={formatDay(dueDate(circle, collected.length + i))}
-                onChange={(patch) => change(m.id, patch)}
-                onRemove={() => setWaiting((list) => list.filter((x) => x.id !== m.id))}
-              />
-            ))}
-          </Reorder.Group>
+          <TurnList
+            people={people}
+            turns={turns}
+            onTurnsChange={setTurns}
+            dateFor={(i) => formatDay(dueDate(circle, i))}
+            locked={complete ? turns.length : locked}
+            onPersonChange={changePerson}
+            onRemovePerson={removePerson}
+            maxTurns={MAX_MEMBERS}
+          />
 
           {!complete && (
             <form className="mt-3 space-y-2" onSubmit={(e) => { e.preventDefault(); addMember() }}>
@@ -209,7 +209,7 @@ export default function EditCircle() {
               </div>
             </form>
           )}
-          {!complete && full && <p className="mt-2 text-[14px] font-semibold">Up to {MAX_MEMBERS} members</p>}
+          {!complete && full && <p className="mt-2 text-[14px] font-semibold">Up to {MAX_MEMBERS} slots</p>}
         </section>
 
         {error && (
@@ -232,63 +232,5 @@ export default function EditCircle() {
         </div>
       </Sheet>
     </div>
-  )
-}
-
-interface MemberFieldsProps { member: Draft; onChange: (patch: Partial<Draft>) => void; caption: string }
-
-/** Borderless name and phone fields that sit inside a member row, with a small line underneath. */
-function MemberFields({ member, onChange, caption }: MemberFieldsProps) {
-  const field = "w-full rounded-md bg-transparent focus:outline-none focus:ring-2 focus:ring-(--t)"
-  return (
-    <div className="min-w-0 flex-1 py-2">
-      <input
-        className={`${field} text-[16px] font-semibold text-ink`}
-        value={member.name} onChange={(e) => onChange({ name: e.target.value })} aria-label="Member name"
-      />
-      <input
-        className={`${field} tnum text-[14px] text-ink placeholder:text-ink-faint`}
-        value={member.phone} onChange={(e) => onChange({ phone: e.target.value })}
-        type="tel" inputMode="tel" autoComplete="off" placeholder="Add phone" aria-label="Member phone"
-      />
-      <div className="text-[13px] text-ink-soft">{caption}</div>
-    </div>
-  )
-}
-
-interface WaitingItemProps {
-  item: Draft
-  position: number
-  date: string
-  onChange: (patch: Partial<Draft>) => void
-  onRemove: () => void
-}
-
-function WaitingItem({ item, position, date, onChange, onRemove }: WaitingItemProps) {
-  const controls = useDragControls()
-  return (
-    <Reorder.Item
-      value={item}
-      dragListener={false}
-      dragControls={controls}
-      className="flex min-h-16 items-center gap-3 rounded-2xl bg-surface pl-4 pr-1"
-      whileDrag={{ scale: 1.02, boxShadow: '0 12px 30px -12px rgba(27,21,48,.35)' }}
-    >
-      <span className="tnum grid size-8 shrink-0 place-items-center rounded-full bg-page text-[14px] font-bold text-ink-soft">
-        {position + 1}
-      </span>
-      <MemberFields member={item} onChange={onChange} caption={`Collects ${date}`} />
-      <IconButton label={`Remove ${item.name}`} onClick={onRemove}>
-        <X size={18} className="text-ink-faint" />
-      </IconButton>
-      <button
-        type="button"
-        aria-label={`Drag ${item.name}`}
-        onPointerDown={(e) => controls.start(e)}
-        className="grid size-11 touch-none place-items-center text-ink-faint"
-      >
-        <GripVertical size={20} />
-      </button>
-    </Reorder.Item>
   )
 }
