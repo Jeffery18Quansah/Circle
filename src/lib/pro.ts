@@ -1,15 +1,12 @@
 import { useSyncExternalStore } from 'react'
-import { Capacitor } from '@capacitor/core'
-import { Purchases, PURCHASES_ERROR_CODE, type CustomerInfo, type PurchasesPackage } from '@revenuecat/purchases-capacitor'
 import type { Circle } from './db'
+import { currentUserId, supabase } from './cloud'
 
 /**
- * Pro, sold through RevenueCat (Google Play and the App Store).
- * RevenueCat is the source of truth on a phone; the result is also saved locally so Pro works offline.
- * In the browser there is no store: during development "Start Pro" just switches Pro on, for testing.
- *
- * Setup (once): in RevenueCat create an entitlement called "pro" and a current offering with
- * a monthly and an annual package, then put the public SDK keys in .env.local (see .env.example).
+ * Pro, paid with Paystack (mobile money or card). One payment adds a month or a year; nothing renews by itself.
+ * The server decides who has Pro (supabase/migrations/0006_pro_payments.sql and supabase/functions);
+ * the end date is also saved on this phone so Pro works offline.
+ * Without Supabase, `npm run dev` just switches Pro on for a month, for testing.
  */
 
 export const FREE_CIRCLE_LIMIT = 1
@@ -19,110 +16,115 @@ export const countsTowardLimit = (c: Circle) => c.status === 'active' && !c.samp
 
 export type Plan = 'monthly' | 'yearly'
 
-const ENTITLEMENT = 'pro'
+// ---------- the saved end date ----------
 
-// RevenueCat's public SDK keys are made to ship inside the app, so a VITE_ variable is fine here.
-const API_KEY = (Capacitor.getPlatform() === 'ios'
-  ? import.meta.env.VITE_REVENUECAT_IOS_KEY
-  : import.meta.env.VITE_REVENUECAT_ANDROID_KEY) ?? ''
-
-/** True when real purchases can happen: on a phone, with a key set. */
-export const storeAvailable = Capacitor.isNativePlatform() && API_KEY !== ''
-
-// ---------- the saved Pro flag ----------
-
-const KEY = 'circle.pro'
+const KEY = 'circle.proUntil'
 const listeners = new Set<() => void>()
 
-const read = () => {
-  try { return localStorage.getItem(KEY) === '1' } catch { return false }
+/** When Pro ends, in ms. 0 means never had it. */
+const readUntil = () => {
+  try { return Number(localStorage.getItem(KEY)) || 0 } catch { return 0 }
 }
 
-/** For code outside React. Components use usePro() so they update when it changes. */
-export const isPro = read
-
-function setPro(on: boolean) {
-  try { localStorage.setItem(KEY, on ? '1' : '0') } catch { /* storage unavailable */ }
+function saveUntil(until: number) {
+  try {
+    if (until) localStorage.setItem(KEY, String(until))
+    else localStorage.removeItem(KEY)
+  } catch { /* storage unavailable */ }
   listeners.forEach((l) => l())
 }
 
-export function usePro() {
-  return useSyncExternalStore(
+/** When Pro ends (ms), or null without Pro. */
+export function useProUntil() {
+  const until = useSyncExternalStore(
     (cb) => { listeners.add(cb); return () => listeners.delete(cb) },
-    read,
-    () => false,
+    readUntil,
+    () => 0,
   )
+  return until > Date.now() ? until : null
 }
 
-const hasPro = (info: CustomerInfo) => ENTITLEMENT in info.entitlements.active
+export const usePro = () => useProUntil() !== null
 
-// ---------- RevenueCat ----------
+// ---------- keeping it up to date ----------
 
-/** Call once at startup. Connects to RevenueCat and keeps the saved flag in step with it. */
-export async function initPurchases() {
-  if (!storeAvailable) return
-  try {
-    await Purchases.configure({ apiKey: API_KEY })
-    await Purchases.addCustomerInfoUpdateListener((info) => setPro(hasPro(info)))
-    const { customerInfo } = await Purchases.getCustomerInfo()
-    setPro(hasPro(customerInfo))
-  } catch {
-    // Offline or not set up yet: keep the last saved value.
-  }
+/** Asks the server when Pro ends. Keeps the saved date when offline. */
+export async function refreshPro() {
+  if (!supabase) return
+  const userId = await currentUserId()
+  if (!userId) return
+  const { data, error } = await supabase.from('pro_access').select('paid_until').eq('owner_id', userId).maybeSingle()
+  if (!error) saveUntil(data ? Date.parse(data.paid_until as string) : 0)
 }
 
-async function currentPackages() {
-  const offerings = await Purchases.getOfferings()
-  return { monthly: offerings.current?.monthly ?? null, yearly: offerings.current?.annual ?? null }
+/** Call once at startup. */
+export function startPro() {
+  if (!supabase) return
+  supabase.auth.onAuthStateChange((event) => {
+    // Supabase asks not to call it from inside this callback, so the work runs a moment later.
+    if (event === 'SIGNED_OUT') saveUntil(0)
+    else if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') setTimeout(refreshPro)
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshPro()
+  })
 }
 
-export interface Prices {
-  monthly: string           // formatted by the store for the person's country
-  yearly: string
-  yearlySaving: number      // whole percent saved by paying yearly, 0 if none
-}
+// ---------- buying ----------
 
-/** The store's prices. Null where there is no store (the browser) or it can't be reached. */
+export interface Price { amount: number; currency: string }
+export type Prices = Record<Plan, Price>
+
+/** What Pro costs, or null when it can't be bought here (no server, offline, or not set up yet). */
 export async function getPrices(): Promise<Prices | null> {
-  if (!storeAvailable) return null
-  try {
-    const { monthly, yearly } = await currentPackages()
-    if (!monthly || !yearly) return null
-    const saving = 1 - yearly.product.price / (monthly.product.price * 12)
-    return {
-      monthly: monthly.product.priceString,
-      yearly: yearly.product.priceString,
-      yearlySaving: Math.max(0, Math.round(saving * 100)),
+  if (!supabase) return null
+  const { data, error } = await supabase.from('pro_prices').select('plan, amount_minor, currency')
+  if (error) return null
+  const price = (plan: Plan) => {
+    const row = data.find((p) => p.plan === plan)
+    return row && { amount: row.amount_minor / 100, currency: row.currency as string }
+  }
+  const monthly = price('monthly')
+  const yearly = price('yearly')
+  return monthly && yearly ? { monthly, yearly } : null
+}
+
+/** True when "Start Pro" only switches Pro on locally, for testing. */
+export const proTestMode = !supabase && import.meta.env.DEV
+
+/** Goes to Paystack's checkout page. Needs a signed-in account. */
+export async function buyPro(plan: Plan): Promise<void> {
+  if (proTestMode) return saveUntil(Date.now() + 30 * 86_400_000)
+  if (!supabase) throw new Error("Pro isn't available in this version.")
+  const { data, error } = await supabase.functions.invoke<{ url: string }>('paystack-start', { body: { plan } })
+  if (error || !data?.url) throw new Error("Couldn't open the payment page. Check your connection and try again.")
+  window.location.assign(data.url)
+}
+
+// ---------- coming back from Paystack ----------
+
+/**
+ * Paystack returns people to the site's address with ?reference=... on it.
+ * Call before the app renders: it turns that into the Pro screen, which then waits for the payment.
+ */
+export function openPaymentReturn() {
+  const reference = new URLSearchParams(window.location.search).get('reference')
+  if (!reference || !/^circle-[a-f0-9-]{36}$/.test(reference)) return
+  window.history.replaceState(null, '', `/#/pro?payment=${reference}`)
+}
+
+/**
+ * Waits for the server to hear from Paystack, which usually takes a few seconds.
+ * Returns false if it hasn't after about a minute (Pro still switches on once it does).
+ */
+export async function waitForPayment(reference: string, stopped: () => boolean) {
+  for (let i = 0; i < 20 && !stopped(); i++) {
+    const { data } = await supabase!.from('pro_payments').select('status').eq('reference', reference).maybeSingle()
+    if (data?.status === 'paid') {
+      await refreshPro()
+      return true
     }
-  } catch {
-    return null
+    await new Promise((resolve) => setTimeout(resolve, 3000))
   }
-}
-
-/** Buys Pro. Returns 'cancelled' if the person closed the store sheet; throws on a real error. */
-export async function startPro(plan: Plan): Promise<'done' | 'cancelled'> {
-  if (!storeAvailable) {
-    if (!import.meta.env.DEV) throw new Error('Purchases work in the phone app.')
-    setPro(true) // browser testing only
-    return 'done'
-  }
-  const pkg: PurchasesPackage | null = (await currentPackages())[plan]
-  if (!pkg) throw new Error("This plan isn't available right now.")
-  try {
-    const { customerInfo } = await Purchases.purchasePackage({ aPackage: pkg })
-    setPro(hasPro(customerInfo))
-    return 'done'
-  } catch (e) {
-    if ((e as { code?: string }).code === PURCHASES_ERROR_CODE.PURCHASE_CANCELLED_ERROR) return 'cancelled'
-    throw new Error("The purchase didn't go through. Try again.")
-  }
-}
-
-/** Checks the store for an earlier purchase. Returns whether Pro is now active. */
-export async function restorePro() {
-  if (!storeAvailable) return read()
-  const { customerInfo } = await Purchases.restorePurchases()
-  const on = hasPro(customerInfo)
-  setPro(on)
-  return on
+  return false
 }

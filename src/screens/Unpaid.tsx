@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { BellRing, ChevronRight } from 'lucide-react'
 import {
   daysUntil, dueDate, firstName, formatMoney, getPayment, loadAllSnapshots, relativeDue, reminderText, restorePayment,
-  round2, togglePayment, type Due, type Snapshot,
+  round2, splitOwed, togglePayment, type Due, type Snapshot,
 } from '../lib/circle'
 import { BRAND, getTheme, themeVars } from '../lib/theme'
 import { shareText, tap } from '../lib/device'
@@ -68,7 +68,9 @@ interface CircleGroupProps { snapshot: Snapshot; onPaid: (d: Due) => void }
 
 function CircleGroup({ snapshot: s, onPaid }: CircleGroupProps) {
   const c = s.circle
-  const dues: Due[] = [...s.owed, ...s.ledger.thisRound.filter((d) => d.balance > 0)]
+  // People who have already collected come first: they're the ones most worth chasing.
+  const { collected, waiting } = splitOwed(s.ledger, c.currentRound)
+  const dues: Due[] = [...collected, ...waiting, ...s.ledger.thisRound.filter((d) => d.balance > 0)]
   const total = formatMoney(round2(dues.reduce((sum, d) => sum + d.balance, 0)), c.currency)
 
   return (
@@ -89,7 +91,12 @@ function CircleGroup({ snapshot: s, onPaid }: CircleGroupProps) {
           return (
             <li key={`${d.round}:${d.member.id}`} className="flex min-h-15 items-center gap-2 border-b-2 border-page py-2 pl-4 pr-3 last:border-0">
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[16px] font-medium">{d.member.name}</span>
+                <span className="flex items-center gap-2">
+                  <span className="truncate text-[16px] font-medium">{d.member.name}</span>
+                  {collected.includes(d) && (
+                    <span className="shrink-0 rounded-full bg-late px-2 py-0.5 text-[12px] font-bold text-white dark:text-page">Collected</span>
+                  )}
+                </span>
                 <span className={`block text-[13px] ${late ? 'font-semibold text-late' : 'text-ink-soft'}`}>
                   Round {d.round + 1} · {formatMoney(d.balance, c.currency)}{d.paid > 0 && ' left'} · {relativeDue(due)}
                 </span>

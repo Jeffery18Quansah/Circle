@@ -102,6 +102,18 @@ export function buildLedger(
   return { turns, rounds: turns.length, pot: round2(c.amount * turns.length), shares, due, thisRound, owed }
 }
 
+/**
+ * Earlier rounds still owed by people who have already collected, and by people who haven't.
+ * The first group is the real risk to a circle: they've had their money.
+ */
+export function splitOwed(ledger: Pick<Ledger, 'turns' | 'owed'>, currentRound: number) {
+  const collected = new Set(ledger.turns.filter((t) => t.round < currentRound).flatMap((t) => t.holders.map((h) => h.id)))
+  return {
+    collected: ledger.owed.filter((o) => collected.has(o.member.id)),
+    waiting: ledger.owed.filter((o) => !collected.has(o.member.id)),
+  }
+}
+
 /** The organizer's cut from one payout. Never more than the pot. */
 export function feeFor(c: Pick<Circle, 'feeType' | 'feeValue'>, pot: number) {
   if (!c.feeType || !c.feeValue || c.feeValue <= 0) return 0

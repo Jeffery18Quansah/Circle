@@ -1,0 +1,10 @@
+# Settings for the Supabase command line (npx supabase ...).
+project_id = "circle"
+
+# Both functions check the caller themselves: paystack-start reads the signed-in account,
+# and paystack-webhook checks Paystack's signature.
+[functions.paystack-start]
+verify_jwt = false
+
+[functions.paystack-webhook]
+verify_jwt = false

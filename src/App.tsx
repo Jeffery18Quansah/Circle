@@ -9,11 +9,13 @@ import Paywall from './screens/Paywall'
 import BackupScreen from './screens/Backup'
 import Account from './screens/Account'
 import { TabLayout } from './components/TabBar'
+import { UpdateBanner } from './components/UpdateBanner'
 
 // HashRouter needs no server setup, and leaves /v/... free for the member page.
 export default function App() {
   return (
     <HashRouter>
+      <UpdateBanner />
       <main className="mx-auto max-w-md">
         <Routes>
           {/* The three main screens share the bottom tab bar. */}

@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie'
+import type { Language } from './messages'
 
 export type Frequency = 'weekly' | 'biweekly' | 'monthly'
 
@@ -15,6 +16,7 @@ export interface Circle {
   sample?: boolean        // the demo circle doesn't count toward the free limit
   feeType?: FeeType       // the organizer's cut, taken from each payout; missing means none
   feeValue?: number       // an amount, or a percentage of the pot
+  language?: Language     // what reminders are written in; missing means English
   createdAt: number
 }
 

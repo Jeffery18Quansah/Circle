@@ -3,18 +3,20 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
-  ArrowLeft, ArrowUpDown, BellRing, Check, ChevronRight, FileSpreadsheet, FileText, History, Link2, MoreHorizontal,
-  Pencil, RotateCcw, Share2, Trash2,
+  ArrowLeft, ArrowUpDown, BellRing, Check, ChevronRight, FileSpreadsheet, FileText, History, Languages, Link2,
+  MoreHorizontal, Pencil, RotateCcw, Share2, Trash2, X,
 } from 'lucide-react'
 import { db, type Member } from '../lib/db'
 import {
-  FREQUENCY_LABEL, daysUntil, deleteCircle, dueDate, feeLabel, firstName, formatDay, formatMoney, getPayment,
+  FREQUENCY_LABEL, daysUntil, deleteCircle, dueDate, feeLabel, finalStatementText, firstName, formatDay, formatMoney, getPayment,
   loadSnapshot, markAllPaid, markNotPaid, payOut, payoutSplit, relativeDue, reminderText, restorePayment, ringBeads,
-  round2, roundSummaryText, shareCaption, startNextCycle, swapTurns, togglePayment, turnName, undoMarkAllPaid,
+  round2, roundSummaryText, shareCaption, splitOwed, startNextCycle, swapTurns, togglePayment, turnName, undoMarkAllPaid,
   undoPayOut, type Owed,
 } from '../lib/circle'
 import { FREE_CIRCLE_LIMIT, countsTowardLimit, usePro } from '../lib/pro'
 import { circleSpreadsheet, spreadsheetFileName } from '../lib/export'
+import { confirmReport, dismissReport, useReports, type PaymentReport } from '../lib/reports'
+import { wordsFor } from '../lib/messages'
 import { getMemberLink, memberLinksAvailable } from '../lib/share-links'
 import { useAccount } from '../lib/cloud'
 import { getTheme, themeVars } from '../lib/theme'
@@ -25,7 +27,7 @@ import { Calabash, PatternBand } from '../components/Art'
 import { WhatsAppButton } from '../components/WhatsAppButton'
 import { Button, IconButton, MarkPaidButton, Sheet, Toast, useToast } from '../components/ui'
 import {
-  HistorySheet, MemberLinkSheet, PaymentSheet, PayoutSheet, ProofButton, ProofSheet, RoundSheet, StatementsSheet,
+  HistorySheet, LanguageSheet, MemberLinkSheet, PaymentSheet, PayoutSheet, ProofButton, ProofSheet, RoundSheet, StatementsSheet,
   SwapSheet, UnmarkSheet, hasProof, type PaymentTarget,
 } from './CircleSheets'
 
@@ -45,10 +47,13 @@ export default function CircleDetail() {
   const [paymentFor, setPaymentFor] = useState<PaymentTarget | null>(null)
   const [swapping, setSwapping] = useState(false)
   const [linkSheet, setLinkSheet] = useState(false)
+  const [languages, setLanguages] = useState(false)
+  const [answering, setAnswering] = useState<string | null>(null) // the report being saved
   const [memberLink, setMemberLink] = useState<string | null>(null)
   const toast = useToast()
   const pro = usePro()
   const account = useAccount()
+  const allReports = useReports()
 
   const snapshot = useLiveQuery(async () => {
     const circle = await db.circles.get(id)
@@ -84,6 +89,8 @@ export default function CircleDetail() {
   const ring = ringBeads(ledger.turns, paidIds)
   const money = (x: number) => formatMoney(x, circle.currency)
   const recipientName = turn ? turnName(turn, firstName) : '-'
+  const { collected, waiting } = splitOwed(ledger, circle.currentRound)
+  const reports = allReports.filter((r) => r.circleId === circle.id)
   const upcoming = ledger.turns.filter((t) => t.round >= circle.currentRound)
 
   const rowFor = (r: number, memberId: string) =>
@@ -143,6 +150,25 @@ export default function CircleDetail() {
     const before = await getPayment(circle, o.round, o.member)
     await togglePayment(circle, o.round, o.member)
     toast.show(`${firstName(o.member.name)} marked paid`, () => restorePayment(circle, o.round, o.member, before))
+  }
+
+  const answerReport = async (report: PaymentReport, member: Member | undefined, confirm: boolean) => {
+    if (answering) return
+    tap()
+    setAnswering(report.id)
+    try {
+      if (confirm && member) {
+        await confirmReport(circle, member, report)
+        toast.show(`${firstName(member.name)}'s payment recorded`)
+      } else {
+        await dismissReport(report)
+        toast.show('Report dismissed')
+      }
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : "Couldn't save that.")
+    } finally {
+      setAnswering(null)
+    }
   }
 
   const nextCycle = async () => {
@@ -222,11 +248,56 @@ export default function CircleDetail() {
         </div>
       </PatternBand>
 
-      {owed.length > 0 && (
-        <section className="mt-10 px-5" aria-labelledby="owed">
-          <SectionTitle id="owed" title="Still owed" detail={money(round2(owed.reduce((sum, o) => sum + o.balance, 0)))} warn />
+      {reports.length > 0 && (
+        <section className="mt-10 px-5" aria-labelledby="reports">
+          <SectionTitle id="reports" title="To confirm" detail="From the member link" />
+          <ul className="mt-3 overflow-hidden rounded-[22px] bg-(--t-soft)">
+            {reports.map((r) => {
+              const member = snapshot.everyone.find((m) => m.id === r.memberId)
+              const name = member?.name ?? 'Someone who left'
+              return (
+                <li key={r.id} className="flex min-h-15 items-center gap-1 border-b-2 border-page py-2 pl-4 pr-2 last:border-0">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[17px] font-medium">{name}</span>
+                    <span className="tnum block break-words text-[13px] text-ink-soft">
+                      {money(r.amount)} · round {r.round + 1}{r.reference && ` · Ref ${r.reference}`}
+                    </span>
+                  </span>
+                  {member && (
+                    <button
+                      disabled={answering !== null}
+                      onClick={() => answerReport(r, member, true)}
+                      aria-label={`Confirm ${name}'s payment`}
+                      className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-(--t) px-4 text-[15px] font-semibold text-(--t-on) disabled:opacity-40"
+                    >
+                      <Check size={16} strokeWidth={3} aria-hidden /> Confirm
+                    </button>
+                  )}
+                  <IconButton
+                    label={`Dismiss ${name}'s report`}
+                    disabled={answering !== null}
+                    onClick={() => answerReport(r, member, false)}
+                    className="shrink-0 text-ink-soft"
+                  >
+                    <X size={18} />
+                  </IconButton>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+
+      {[
+        // Someone who has had the pot and stops paying is what breaks a circle, so they get their own list.
+        { key: 'collected', title: 'Collected, still owes', list: collected, risk: !complete },
+        { key: 'owed', title: 'Still owed', list: waiting, risk: false },
+      ].map(({ key, title, list, risk }) => list.length > 0 && (
+        <section key={key} className="mt-10 px-5" aria-labelledby={key}>
+          <SectionTitle id={key} title={title} detail={money(round2(list.reduce((sum, o) => sum + o.balance, 0)))} warn />
+          {risk && <p className="mt-1 text-[14px] text-ink-soft">Already had the pot, so chase these first.</p>}
           <ul className="mt-3 overflow-hidden rounded-[22px] bg-late-soft">
-            {owed.map((o) => (
+            {list.map((o) => (
               <li key={`${o.round}:${o.member.id}`} className="flex min-h-15 items-center gap-2 border-b-2 border-page py-2 pl-4 pr-3 last:border-0">
                 <button className="min-w-0 flex-1 text-left" onClick={() => setPaymentFor({ round: o.round, member: o.member })}>
                   <span className="block truncate text-[17px] font-medium">{o.member.name}</span>
@@ -240,11 +311,14 @@ export default function CircleDetail() {
             ))}
           </ul>
         </section>
-      )}
+      ))}
 
       {complete ? (
         <section className="mt-10 px-5">
-          <Button className="w-full" disabled={starting} onClick={nextCycle}>
+          <Button className="w-full" onClick={() => shareText(finalStatementText(snapshot))}>
+            <FileText size={18} /> Share final statement
+          </Button>
+          <Button variant="secondary" className="mt-2 w-full" disabled={starting} onClick={nextCycle}>
             <RotateCcw size={18} /> Start next cycle
           </Button>
           <p className="mt-3 text-center text-[14px] text-ink-soft">Same members, same slots, same order.</p>
@@ -421,6 +495,7 @@ export default function CircleDetail() {
         onSignIn={() => { setLinkSheet(false); navigate('/account') }}
         onLinkChange={setMemberLink}
       />
+      <LanguageSheet open={languages} onClose={() => setLanguages(false)} snapshot={snapshot} />
       <HistorySheet open={history} onClose={() => setHistory(false)} circleId={circle.id} />
       <SwapSheet
         open={swapping}
@@ -457,6 +532,10 @@ export default function CircleDetail() {
           {memberLinksAvailable && (
             <MenuItem onClick={() => { setMenu(false); setLinkSheet(true) }}><Link2 size={20} /> Member link</MenuItem>
           )}
+          <MenuItem onClick={() => { setMenu(false); setLanguages(true) }}>
+            <Languages size={20} /> Reminder language
+            <span className="ml-auto text-[15px] font-normal text-ink-soft">{wordsFor(circle.language).label}</span>
+          </MenuItem>
           <MenuItem onClick={() => { setMenu(false); setHistory(true) }}><History size={20} /> History</MenuItem>
           <MenuItem onClick={() => { setMenu(false); exportSpreadsheet() }}><FileSpreadsheet size={20} /> Export spreadsheet</MenuItem>
           <MenuItem onClick={() => { setMenu(false); navigate(`/c/${circle.id}/edit`) }}><Pencil size={20} /> Edit circle</MenuItem>

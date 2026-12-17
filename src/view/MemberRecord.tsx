@@ -3,11 +3,12 @@ import type { Member } from '../lib/db'
 import { dueDate, firstName, formatDay, formatMoney, isCurrentMember } from '../lib/rounds'
 import { buildLedger, round2, shareCaption } from '../lib/ledger'
 import type { SharedCircle } from './shared-circle'
+import { ReportForm } from './ReportForm'
 
-interface MemberRecordProps { data: SharedCircle; member: Member; onClose: () => void }
+interface MemberRecordProps { data: SharedCircle; member: Member; token: string; onReported: () => void; onClose: () => void }
 
 /** One person's record, as a panel over the member page: paid, owed, and when they collect. */
-export function MemberRecord({ data, member, onClose }: MemberRecordProps) {
+export function MemberRecord({ data, member, token, onReported, onClose }: MemberRecordProps) {
   // hooks
   const done = useRef<HTMLButtonElement>(null)
 
@@ -21,6 +22,8 @@ export function MemberRecord({ data, member, onClose }: MemberRecordProps) {
   const owingTotal = round2(owing.reduce((sum, o) => sum + o.balance, 0))
   const now = ledger.thisRound.find((d) => d.member.id === member.id)
   const myTurns = ledger.turns.filter((t) => t.holders.some((h) => h.id === member.id))
+  const unpaid = [...owing, ...(now && now.balance > 0 ? [now] : [])]
+  const reported = new Set(data.reports.filter((r) => r.memberId === member.id).map((r) => r.round))
   const caption = shareCaption(member, ledger.turns, firstName)
 
   // effect
@@ -63,6 +66,10 @@ export function MemberRecord({ data, member, onClose }: MemberRecordProps) {
             )
           })}
         </dl>
+
+        {unpaid.length > 0 && (
+          <ReportForm dues={unpaid} reported={reported} currency={circle.currency} token={token} onReported={onReported} />
+        )}
 
         <button
           ref={done}

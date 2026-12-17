@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, UserPlus } from 'lucide-react'
 import { db, type Circle, type FeeType } from '../lib/db'
 import {
-  MAX_MEMBERS, currencySymbol, dueDate, firstName, formatDay, loadSnapshot, updateCircle, uid,
+  MAX_MEMBERS, currencySymbol, dueDate, formatDay, loadSnapshot, updateCircle, uid,
 } from '../lib/circle'
 import { getTheme, themeVars } from '../lib/theme'
 import { goBack } from '../lib/nav'
@@ -62,7 +62,7 @@ export default function EditCircle() {
       .catch(() => setCircle(null))
   }, [id])
 
-  // With unsaved changes, Android's back button asks first instead of leaving.
+  // With unsaved changes, Android's back button asks first instead of leaving (where the browser allows it).
   useEffect(() => {
     if (!dirty) return
     return pushBackHandler(() => setConfirmLeave(true))

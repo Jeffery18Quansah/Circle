@@ -19,12 +19,13 @@ const TABLES = ['circles', 'members', 'payments', 'payouts', 'events', 'photos']
 type TableName = (typeof TABLES)[number]
 type Row = Record<string, unknown>
 
-/** Phone field → cloud column, for each table. Matches supabase/migrations/0001_cloud_copy.sql and 0004. */
+/** Phone field → cloud column, for each table. Matches supabase/migrations/0001_cloud_copy.sql, 0004 and 0005. */
 const COLUMNS: Record<TableName, [field: string, column: string][]> = {
   circles: [
     ['id', 'id'], ['name', 'name'], ['amount', 'amount'], ['currency', 'currency'], ['frequency', 'frequency'],
     ['startDate', 'start_date'], ['color', 'color'], ['currentRound', 'current_round'], ['status', 'status'],
     ['sample', 'sample'], ['createdAt', 'created_at_ms'], ['feeType', 'fee_type'], ['feeValue', 'fee_value'],
+    ['language', 'language'],
   ],
   members: [
     ['id', 'id'], ['circleId', 'circle_id'], ['name', 'name'], ['phone', 'phone'], ['position', 'position'],

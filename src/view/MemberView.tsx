@@ -16,7 +16,7 @@ type State =
   | { status: 'error' }
   | { status: 'ready'; data: SharedCircle }
 
-/** The read-only page a member sees when they open a circle's link. */
+/** The page a member sees when they open a circle's link: the circle as the organizer keeps it, and "I've paid". */
 export default function MemberView() {
   // state
   const [token] = useState(tokenFromAddress)
@@ -41,7 +41,15 @@ export default function MemberView() {
     setAttempt((n) => n + 1)
   }
 
-  if (state.status === 'ready') return <CirclePage data={state.data} />
+  /** Loads again without the loading screen, e.g. after reporting a payment. */
+  const reload = () => {
+    if (!token) return
+    getSharedCircleService(token)
+      .then((data) => setState(data ? { status: 'ready', data } : { status: 'inactive' }))
+      .catch(() => { /* keep showing what we have */ })
+  }
+
+  if (state.status === 'ready' && token) return <CirclePage data={state.data} token={token} onReported={reload} />
 
   return (
     <div className="min-h-dvh" style={themeVars(BRAND)}>
@@ -90,9 +98,9 @@ export default function MemberView() {
   )
 }
 
-interface CirclePageProps { data: SharedCircle }
+interface CirclePageProps { data: SharedCircle; token: string; onReported: () => void }
 
-function CirclePage({ data }: CirclePageProps) {
+function CirclePage({ data, token, onReported }: CirclePageProps) {
   // state
   const [selected, setSelected] = useState<Member | null>(null)
   const [allHistory, setAllHistory] = useState(false)
@@ -115,6 +123,7 @@ function CirclePage({ data }: CirclePageProps) {
   const ring = ringBeads(ledger.turns, paidIds)
   const money = (x: number) => formatMoney(x, circle.currency)
   const late = !complete && daysUntil(due) < 0
+  const reported = new Set(data.reports.map((r) => `${r.round}:${r.memberId}`))
   const shownEvents = allHistory ? events : events.slice(0, 15)
 
   return (
@@ -122,7 +131,7 @@ function CirclePage({ data }: CirclePageProps) {
       <PatternBand theme={theme}>
         <div className="pt-safe pb-8">
           <div className="px-5 pt-6">
-            <p className="text-[14px] font-semibold opacity-80">Circle · read-only</p>
+            <p className="text-[14px] font-semibold opacity-80">Circle</p>
             <h1 className="mt-1 font-display text-[30px] font-bold leading-[1.08] tracking-tight">{circle.name}</h1>
             <p className="mt-1 text-[15px] font-medium opacity-80">
               {FREQUENCY_LABEL[circle.frequency]} · {formatMoney(circle.amount, circle.currency)} each
@@ -166,6 +175,7 @@ function CirclePage({ data }: CirclePageProps) {
                 turn?.holders.some((h) => h.id === m.id) && 'Collecting',
                 shareCaption(m, ledger.turns, firstName),
                 part && `${money(d.paid)} of ${money(d.due)} paid`,
+                !paid && reported.has(`${circle.currentRound}:${m.id}`) && 'Reported, waiting for the organizer',
               ].filter(Boolean).join(' · ')
               return (
                 <li key={m.id} className="border-b-2 border-page last:border-0">
@@ -186,6 +196,9 @@ function CirclePage({ data }: CirclePageProps) {
               )
             })}
           </ul>
+          {paidIds.size < members.length && (
+            <p className="mt-3 text-[14px] text-ink-soft">Paid already? Tap your name to tell your organizer.</p>
+          )}
         </Section>
       )}
 
@@ -252,12 +265,13 @@ function CirclePage({ data }: CirclePageProps) {
       </Section>
 
       <p className="mt-10 px-5 text-center text-[14px] text-ink-soft">
-        Read-only{data.updatedAt ? ` · updated ${ago(data.updatedAt)}` : ''}
-        <br />
         Kept by your organizer with Circle
+        {data.updatedAt && <><br />Updated {ago(data.updatedAt)}</>}
       </p>
 
-      {selected && <MemberRecord data={data} member={selected} onClose={() => setSelected(null)} />}
+      {selected && (
+        <MemberRecord data={data} member={selected} token={token} onReported={onReported} onClose={() => setSelected(null)} />
+      )}
     </div>
   )
 }

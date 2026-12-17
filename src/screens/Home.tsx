@@ -6,15 +6,19 @@ import {
   type Snapshot,
 } from '../lib/circle'
 import { FREE_CIRCLE_LIMIT, countsTowardLimit, usePro } from '../lib/pro'
+import { useReports } from '../lib/reports'
 import { BRAND, getTheme, themeVars } from '../lib/theme'
 import { Ring } from '../components/Ring'
 import { Gathering, PatternBand, PatternFill } from '../components/Art'
+import { ChaseList } from '../components/ChaseList'
+import { InstallCard } from '../components/InstallCard'
 import { Button, Logo } from '../components/ui'
 
 export default function Home() {
   const navigate = useNavigate()
   const pro = usePro()
   const rows = useLiveQuery(loadAllSnapshots)
+  const reports = useReports()
 
   const ownCount = rows?.filter((r) => countsTowardLimit(r.circle)).length ?? 0
   const startNew = () => navigate(!pro && ownCount >= FREE_CIRCLE_LIMIT ? '/pro?from=new' : '/new')
@@ -52,9 +56,13 @@ export default function Home() {
         <Empty onCreate={startNew} />
       ) : (
         <div className="px-5 pt-8">
+          <ChaseList rows={rows} />
           <ul className="space-y-3">
-            {active.map((r) => <CircleRow key={r.circle.id} {...r} />)}
+            {active.map((r) => (
+              <CircleRow key={r.circle.id} {...r} toConfirm={reports.filter((p) => p.circleId === r.circle.id).length} />
+            ))}
           </ul>
+          <InstallCard />
 
           {done.length > 0 && (
             <>
@@ -86,7 +94,7 @@ function summaryLine(rows: Snapshot[]) {
   return soon ? `${unpaid} · ${soon} ${soon === 1 ? 'collection' : 'collections'} this week` : unpaid
 }
 
-function CircleRow({ circle, members, paidIds, owed, ledger }: Snapshot) {
+function CircleRow({ circle, members, paidIds, owed, ledger, toConfirm = 0 }: Snapshot & { toConfirm?: number }) {
   const theme = getTheme(circle.color)
   const complete = circle.status === 'complete'
   const turn = ledger.turns[circle.currentRound]
@@ -124,6 +132,7 @@ function CircleRow({ circle, members, paidIds, owed, ledger }: Snapshot) {
             <span className="tnum text-[13px] text-ink-faint">
               {complete ? 'Done' : `${paidIds.size}/${members.length}`}
               {owed.length > 0 && <span className="font-semibold text-late"> · {owed.length} owed</span>}
+              {toConfirm > 0 && <span className="font-semibold text-(--t-text)"> · {toConfirm} to confirm</span>}
             </span>
           </div>
         </div>

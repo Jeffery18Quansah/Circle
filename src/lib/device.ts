@@ -2,6 +2,12 @@
 
 // ---------- back button ----------
 
+// Newer than TypeScript's built-in browser types.
+declare class CloseWatcher {
+  onclose: (() => void) | null
+  destroy(): void
+}
+
 /**
  * Runs `handler` when the person presses Android's back button (or Escape) instead of leaving the screen.
  * Sheets use it to close. The newest handler goes first. Returns a function that removes it.

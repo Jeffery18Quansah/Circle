@@ -4,14 +4,15 @@ import {
   initials, isCurrentMember, relativeDue, takesPartIn, toISODay,
 } from './rounds'
 import {
-  buildLedger, buildTurns, feeFor, payoutSplit, ringBeads, round2, shareCaption, turnName, turnsOf,
+  buildLedger, buildTurns, feeFor, payoutSplit, ringBeads, round2, shareCaption, splitOwed, turnName, turnsOf,
   type Due, type Ledger, type Owed, type Turn,
 } from './ledger'
+import { wordsFor, type Language } from './messages'
 
 export {
   FREQUENCY_LABEL, FREQUENCY_UNIT, addPeriods, currencySymbol, daysUntil, dueDate, firstName, formatDay, formatMoney,
   initials, isCurrentMember, relativeDue, takesPartIn, toISODay,
-  buildTurns, feeFor, payoutSplit, ringBeads, round2, shareCaption, turnName, turnsOf,
+  buildTurns, feeFor, payoutSplit, ringBeads, round2, shareCaption, splitOwed, turnName, turnsOf,
   type Due, type Ledger, type Owed, type Turn,
 }
 
@@ -77,6 +78,7 @@ export interface NewCircleInput {
   color: string // theme key, see lib/theme.ts
   feeType?: FeeType
   feeValue?: number
+  language?: Language
   // Each person with the rounds they collect in. Missing turns means one turn, in list order.
   members: { name: string; phone?: string; turns?: number[] }[]
 }
@@ -103,6 +105,7 @@ export async function createCircle(input: NewCircleInput, extra: Partial<Circle>
       startDate: input.startDate,
       color: input.color,
       ...feeFields(input.feeType, input.feeValue),
+      ...(input.language ? { language: input.language } : {}),
       currentRound: 0,
       status: 'active',
       createdAt: Date.now(),
@@ -147,6 +150,25 @@ export async function recordPayment(c: Circle, round: number, member: Member, am
       (left > 0 ? ` (${formatMoney(left, c.currency)} still to pay)` : ''))
   })
 }
+
+/**
+ * Records a payment a member reported from their link. Never records more than they owe,
+ * in case the organizer already marked them paid. The reference is kept as proof.
+ */
+export async function acceptReport(c: Circle, round: number, member: Member, amount: number, reference?: string) {
+  await db.transaction('rw', [db.members, db.payments, db.photos, db.events], async () => {
+    const { ledger } = await currentLedger(c)
+    const balance = ledger.due(member, round).balance
+    if (balance > 0) await recordPayment(c, round, member, Math.min(amount, balance))
+    if (!reference) return
+    const row = await db.payments.get(paymentId(c.id, round, member.id))
+    if (!row || row.reference?.includes(reference)) return
+    await setProof(c, round, member, { reference: [row.reference, reference].filter(Boolean).join(', ') })
+  })
+}
+
+/** Sets the language a circle's reminders are written in. */
+export const setLanguage = (circleId: string, language: Language) => db.circles.update(circleId, { language })
 
 /** Clears what someone paid for a round, with its proof. A fine stays. */
 async function clearPayment(c: Circle, round: number, member: Member) {
@@ -426,6 +448,7 @@ export async function startNextCycle(s: Snapshot) {
     color: circle.color,
     feeType: circle.feeType,
     feeValue: circle.feeValue,
+    language: circle.language,
     members: [...members]
       .sort((a, b) => a.position - b.position)
       .map((m) => ({ name: m.name, phone: m.phone, turns: turnsOf(m).filter((t) => order.includes(t)).map((t) => order.indexOf(t)) }))
@@ -548,8 +571,8 @@ export async function createSampleCircle() {
 
 // ---------- sharing ----------
 
-const owedLine = (owed: Owed[], currency: string) =>
-  `Owed from earlier rounds: ${owed.map((o) => `${firstName(o.member.name)} ${formatMoney(o.balance, currency)} (round ${o.round + 1})`).join(', ')}`
+const owedList = (owed: Owed[], currency: string) =>
+  owed.map((o) => `${firstName(o.member.name)} ${formatMoney(o.balance, currency)} (round ${o.round + 1})`).join(', ')
 
 export function roundSummaryText(s: Snapshot) {
   const { circle: c, members, paidIds, owed, ledger } = s
@@ -570,45 +593,84 @@ export function roundSummaryText(s: Snapshot) {
     )
     lines.push(unpaid.length ? `To pay (${unpaid.length}): ${unpaid.join(', ')}` : 'Everyone has paid. Thank you!')
   }
-  if (owed.length) lines.push(owedLine(owed, c.currency))
+  if (owed.length) lines.push(`Owed from earlier rounds: ${owedList(owed, c.currency)}`)
   lines.push('', 'Tracked with Circle')
   return lines.join('\n')
 }
 
-/** A nudge for everyone who still owes: this round, earlier rounds, or both. */
+/** A nudge for everyone who still owes: this round, earlier rounds, or both. In the circle's language. */
 export function reminderText(s: Snapshot) {
   const { circle: c, unpaid, owed } = s
+  const w = wordsFor(c.language)
   const names = [...new Set([...unpaid, ...owed.map((o) => o.member)].map((m) => firstName(m.name)))]
-  const due = dueDate(c, c.currentRound)
-  const lines = [`Hi ${names.join(', ')} 👋`]
+  const lines = [w.hi(names.join(', '))]
   if (unpaid.length) {
-    const when = relativeDue(due) === 'today' ? 'today' : formatDay(due)
-    lines.push(`Contributions for *${c.name}* are due ${when}:`)
+    lines.push(w.payAll(c.name))
     for (const m of unpaid) lines.push(`${firstName(m.name)}: ${formatMoney(balanceNow(s, m), c.currency)}`)
+    lines.push(whenDue(c))
   } else {
-    lines.push(`A reminder about *${c.name}*.`)
+    lines.push(w.about(c.name))
   }
-  if (owed.length) lines.push(owedLine(owed, c.currency))
-  lines.push('Thank you!')
+  if (owed.length) lines.push(w.owedAll(owedList(owed, c.currency)))
+  lines.push(w.thanksAll)
   return lines.join('\n')
 }
 
 /** A reminder for one person: what's due this round and any earlier rounds they haven't finished paying. */
 export function personalReminderText(s: Snapshot, member: Member) {
   const c = s.circle
+  const w = wordsFor(c.language)
   const dueNow = balanceNow(s, member)
   const missed = s.owed.filter((o) => o.member.id === member.id)
-  const lines = [`Hi ${firstName(member.name)} 👋`]
-  if (dueNow > 0) {
-    const due = dueDate(c, c.currentRound)
-    lines.push(`Your ${formatMoney(dueNow, c.currency)} for *${c.name}* is due ${relativeDue(due) === 'today' ? 'today' : formatDay(due)}.`)
-  }
+  const lines = [w.hi(firstName(member.name))]
+  if (dueNow > 0) lines.push(`${w.pay(formatMoney(dueNow, c.currency), c.name)} ${whenDue(c)}`)
+  else lines.push(w.about(c.name))
   if (missed.length) {
     const total = round2(missed.reduce((sum, o) => sum + o.balance, 0))
-    const rounds = missed.map((o) => o.round + 1).join(', ')
-    lines.push(`Still owed from ${missed.length === 1 ? 'round' : 'rounds'} ${rounds}: ${formatMoney(total, c.currency)}.`)
+    lines.push(w.owed(formatMoney(total, c.currency), missed.map((o) => o.round + 1).join(', ')))
   }
-  lines.push('Thank you!')
+  lines.push(w.thanks)
+  return lines.join('\n')
+}
+
+/** "Due today." or "Due Fri, 18 Dec.", in the circle's language. */
+function whenDue(c: Circle) {
+  const w = wordsFor(c.language)
+  const due = dueDate(c, c.currentRound)
+  return daysUntil(due) === 0 ? w.today : w.by(formatDay(due))
+}
+
+/** The whole circle on one page, for the group once everyone has collected. */
+export function finalStatementText(s: Snapshot) {
+  const { circle: c, ledger } = s
+  const money = (x: number) => formatMoney(x, c.currency)
+  const day = (at: number | Date) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  const lines = [
+    `*${c.name}: final statement*`,
+    `${day(dueDate(c, 0))} to ${day(dueDate(c, ledger.rounds - 1))}, ${ledger.rounds} rounds`,
+    '',
+    '*Who collected*',
+  ]
+  for (const t of ledger.turns) {
+    const out = s.payouts.find((p) => p.round === t.round)
+    const each = out && t.holders.length > 1 ? ` (${money(round2(out.amount / t.holders.length))} each)` : ''
+    lines.push(`${t.round + 1}. ${turnName(t)}: ${out ? `${money(out.amount)}${each}, ${day(out.paidAt)}` : '-'}`)
+  }
+  lines.push('', '*Who paid*')
+  for (const m of s.everyone) {
+    let paid = 0
+    let owes = 0
+    for (let round = 0; round < ledger.rounds; round++) {
+      if (!takesPartIn(m, round)) continue
+      const d = ledger.due(m, round)
+      paid += d.paid
+      owes += Math.max(d.balance, 0)
+    }
+    if (paid || owes) lines.push(`${m.name}: ${money(round2(paid))}${owes ? `, still owes ${money(round2(owes))}` : ''}`)
+  }
+  const fees = round2(s.payouts.reduce((sum, p) => sum + (p.fee ?? 0), 0))
+  if (fees) lines.push('', `Organizer's cut: ${money(fees)} in total`)
+  lines.push('', s.owed.length ? 'Some payments are still owed.' : 'Everyone has paid in full. Thank you!', '', 'Tracked with Circle')
   return lines.join('\n')
 }
 

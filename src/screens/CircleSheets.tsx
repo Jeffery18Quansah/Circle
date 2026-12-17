@@ -5,9 +5,11 @@ import { Camera, Check, Copy, Link2, Link2Off, Receipt, Send } from 'lucide-reac
 import { createMemberLink, getMemberLink, turnOffMemberLink } from '../lib/share-links'
 import { db, type Member, type Payment } from '../lib/db'
 import {
-  dueDate, feeLabel, firstName, formatDay, formatMoney, paymentId, payoutSplit, recordPayment, setFine, setProof,
+  dueDate, feeLabel, firstName, formatDay, formatMoney, paymentId, payoutSplit, personalReminderText,
+  recordPayment, setFine, setLanguage, setProof,
   shareCaption, statementText, swapTurns, takesPartIn, turnName, type Snapshot,
 } from '../lib/circle'
+import { LANGUAGES, WORDS } from '../lib/messages'
 import { compressImage } from '../lib/photo'
 import { shareText } from '../lib/device'
 import { CalabashShape, Coin } from '../components/Art'
@@ -361,7 +363,7 @@ interface MemberLinkSheetProps {
   onLinkChange: (link: string | null) => void // keeps the circle screen's share messages up to date
 }
 
-/** Make, share or turn off the circle's read-only link for members. */
+/** Make, share or turn off the circle's link for members. */
 export function MemberLinkSheet({ open, onClose, ...rest }: MemberLinkSheetProps) {
   return (
     <Sheet open={open} onClose={onClose} label="Member link">
@@ -416,6 +418,7 @@ function MemberLinkBody({
       <h2 className="font-display text-[24px] font-bold">Member link</h2>
       <p className="mt-1 text-[15px] text-ink-soft">
         Members can follow the circle from a link: who has paid, the schedule and the history.
+        They can also tell you when they've paid, and you confirm it.
         Phone numbers, photos and references stay private.
       </p>
 
@@ -466,6 +469,41 @@ function MemberLinkBody({
         <Button variant="ghost" className="w-full" onClick={onDone}>Done</Button>
       </div>
     </>
+  )
+}
+
+// ---------- reminder language ----------
+
+interface LanguageSheetProps { open: boolean; onClose: () => void; snapshot: Snapshot }
+
+/** Picks the language of this circle's WhatsApp reminders, with an example to check first. */
+export function LanguageSheet({ open, onClose, snapshot: s }: LanguageSheetProps) {
+  const chosen = s.circle.language ?? 'en'
+  const example = s.unpaid[0] ?? s.members[0]
+  return (
+    <Sheet open={open} onClose={onClose} label="Reminder language">
+      <h2 className="font-display text-[24px] font-bold">Reminder language</h2>
+      <p className="mt-1 text-[15px] text-ink-soft">For this circle's WhatsApp reminders. The app stays in English.</p>
+      <div className="mt-4 flex flex-wrap gap-2" role="radiogroup" aria-label="Language">
+        {LANGUAGES.map((l) => (
+          <button
+            key={l} role="radio" aria-checked={chosen === l} onClick={() => setLanguage(s.circle.id, l)}
+            className={`h-11 rounded-full px-5 text-[16px] font-semibold transition ${chosen === l ? 'bg-(--t) text-(--t-on)' : 'bg-surface'}`}
+          >
+            {WORDS[l].label}
+          </button>
+        ))}
+      </div>
+      {example && (
+        <>
+          <h3 className="mt-6 text-[14px] font-semibold text-ink-soft">Example</h3>
+          <p className="mt-2 whitespace-pre-line rounded-2xl bg-surface p-4 text-[16px]">{personalReminderText(s, example)}</p>
+        </>
+      )}
+      <div className="mt-4 pb-2">
+        <Button variant="ghost" className="w-full" onClick={onClose}>Done</Button>
+      </div>
+    </Sheet>
   )
 }
 
