@@ -70,8 +70,8 @@ Both rates live in a server table (`collect_settings`: `enabled`, `circle_percen
 
 - On the member page, when the circle collects online, each person who owes this round or earlier sees **Pay GH₵208.06** on their record, opened by tapping their name.
 - The amount defaults to everything they owe for the oldest unpaid round. They can lower it for a part payment, never raise it above what they owe for that round. One round per payment.
-- Phone/email: Paystack requires an email. Circle sends a made-up address that can't receive mail, built from the member id and Circle's domain. *(My call; members have no email in Circle.)* The member page shows the confirmation instead.
-- The function `collect-start` (no sign-in; the link token is the key) checks that:
+- Email: Paystack requires one. The pay screen has an optional **Email for your receipt** field, so Paystack can email the member a receipt and its support can find the payment. It's remembered on that member's phone (localStorage), passed to Paystack for that payment only, and **not stored by Circle** on the server. If left blank, Circle sends a made-up address that can't receive mail, built from the member id and Circle's domain, and the member page shows the confirmation instead. It's optional because many members don't use email, and asking for one could push them back to paying MoMo directly.
+- The function `collect-start` (no sign-in; the link token is the key) takes token, member, round, amount and the optional email. It checks the email's format (and otherwise uses the made-up one), and checks that:
   - the link is active, collecting is on, the organizer has Pro and a confirmed account;
   - the member is in the circle and owes at least that amount for that round, from the **online copy**, using the shared ledger code. It's bundled for the functions like `sms.js`.
 - It saves a `collect_payments` row (reference `pay-<uuid>`, owner, circle, member, round, `A`, `G`, `c`, status `started`). It calls `transaction/initialize` with `channels` MoMo and card, `callback_url` back to the member link, and returns Paystack's checkout address.
