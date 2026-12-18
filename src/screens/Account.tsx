@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { LegalLink } from '../components/Legal'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, CloudCheck, CloudOff, LoaderCircle, Mail, RefreshCw, TriangleAlert } from 'lucide-react'
 import { sendCode, signOut, supabase, useAccount, verifyCode } from '../lib/cloud'
@@ -121,7 +122,8 @@ function SignIn() {
 
       <p className="px-1 text-[14px] text-ink-soft">
         Optional. Without an account everything stays on this phone, as now. With one, your circles come back
-        on a new phone after you sign in.
+        on a new phone after you sign in. By signing in you agree to the <LegalLink page="terms">terms</LegalLink> and
+        the <LegalLink page="privacy">privacy policy</LegalLink>.
       </p>
     </>
   )

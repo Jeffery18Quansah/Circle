@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { LegalLinks } from '../components/Legal'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, ChevronDown, CircleCheck, HandCoins, ListOrdered, Plus, UserPlus, type LucideIcon } from 'lucide-react'
 import { BRAND } from '../lib/theme'
@@ -126,6 +127,7 @@ export default function Help() {
             </details>
           ))}
         </div>
+        <div className="mt-8"><LegalLinks /></div>
       </div>
     </div>
   )

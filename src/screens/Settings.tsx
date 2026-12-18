@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { checkAdmin } from '../lib/admin'
+import { LegalLinks } from '../components/Legal'
 import { Bell, ChartColumn, ChevronRight, CircleHelp, UsersRound, Vibrate, CloudUpload, DatabaseBackup, Download, Sparkles, UserRound } from 'lucide-react'
 import { lastBackupAt } from '../lib/backup'
 import { useProUntil } from '../lib/pro'
@@ -160,6 +161,7 @@ export default function Settings() {
       <div className="mt-auto flex flex-col items-center gap-2 px-5 pt-14 text-center">
         <Logo height={26} onLight />
         <p className="text-[14px] text-ink-soft">{account ? 'Saved on this phone and online.' : 'Your data stays on this phone.'}</p>
+        <LegalLinks />
       </div>
     </div>
   )

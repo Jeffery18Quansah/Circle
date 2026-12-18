@@ -55,9 +55,9 @@ const sw = self as unknown as SwGlobal
 precacheAndRoute(self.__WB_MANIFEST)
 cleanupOutdatedCaches()
 
-// Send organizer routes to index.html offline, leaving /v/... member links alone.
+// Send organizer routes to index.html offline, leaving /v/... member links and the legal pages alone.
 registerRoute(new NavigationRoute(createHandlerBoundToURL('/index.html'), {
-  denylist: [/^\/v\//, /^\/view\.html/],
+  denylist: [/^\/v\//, /^\/view\.html/, /^\/legal\//, /^\/(privacy|terms|payments|refunds)\/?$/],
 }))
 
 // UpdateBanner sends SKIP_WAITING when the user taps "Update".
