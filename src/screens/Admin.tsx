@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import {
+  ArrowLeft, List as ListIcon, LoaderCircle, RefreshCw, SlidersHorizontal, TriangleAlert, Wallet, type LucideIcon,
+} from 'lucide-react'
 import { useAccount } from '../lib/cloud'
 import {
   loadOverview, money, parseSettingsForm, saveSettings, settingsToForm,
@@ -8,7 +10,7 @@ import {
 } from '../lib/admin'
 import { BRAND } from '../lib/theme'
 import { goBack } from '../lib/nav'
-import { success, tap, warn } from '../lib/device'
+import { select, success, tap, warn } from '../lib/device'
 import { PatternBand } from '../components/Art'
 import { Button, IconButton, PageTitle } from '../components/ui'
 
@@ -23,6 +25,10 @@ export default function Admin() {
   const [data, setData] = useState<AdminOverview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  // The tab lives in the address (#/admin?tab=settings), so a refresh or Back keeps it.
+  const [params, setParams] = useSearchParams()
+  const tab: AdminTab = TABS.some((t) => t.key === params.get('tab')) ? (params.get('tab') as AdminTab) : 'money'
+  const setTab = (t: AdminTab) => setParams(t === 'money' ? {} : { tab: t }, { replace: true })
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -59,12 +65,12 @@ export default function Admin() {
             )}
           </header>
           <div className="mt-3">
-            <PageTitle title="Admin" subtitle="Circle's money, payments and texts." />
+            <PageTitle title="Admin" subtitle={data ? TABS.find((t) => t.key === tab)!.title : "Circle's money, payments and texts."} />
           </div>
         </div>
       </PatternBand>
 
-      <div className="pb-safe space-y-4 px-5 pb-10 pt-8">
+      <div className={`space-y-4 px-5 pt-8 ${data ? 'pb-tabbar' : 'pb-safe pb-10'}`}>
         {!account ? (
           <Card title="Sign in first">
             <Link to="/account" className="mt-3 block"><Button className="w-full">Sign in</Button></Link>
@@ -81,16 +87,68 @@ export default function Admin() {
         ) : (
           <>
             {error && <p className="rounded-2xl bg-surface p-4 text-[14px] text-late">{error}</p>}
-            <Totals data={data} />
-            <Attention data={data} />
-            <Recent data={data} />
-            <Texts data={data} />
-            <Settings data={data} onSaved={(settings) => setData((d) => d && { ...d, settings })} />
+            {/* All tabs stay mounted, so switching never loses what was typed in Settings. */}
+            <div hidden={tab !== 'money'} className="space-y-4"><Totals data={data} /><Texts data={data} /></div>
+            <div hidden={tab !== 'attention'} className="space-y-4"><Attention data={data} /></div>
+            <div hidden={tab !== 'latest'} className="space-y-4"><Recent data={data} /></div>
+            <div hidden={tab !== 'settings'} className="space-y-4">
+              <Settings data={data} onSaved={(settings) => setData((d) => d && { ...d, settings })} />
+            </div>
             <p className="text-center text-[13px] text-ink-faint">As of {when(data.now)}</p>
           </>
         )}
       </div>
+      {data && <AdminTabs tab={tab} onChange={setTab} problems={problemCount(data)} />}
     </div>
+  )
+}
+
+type AdminTab = 'money' | 'attention' | 'latest' | 'settings'
+const TABS: { key: AdminTab; label: string; icon: LucideIcon; title: string }[] = [
+  { key: 'money', label: 'Money', icon: Wallet, title: "What Circle earned, and texts sent." },
+  { key: 'attention', label: 'Attention', icon: TriangleAlert, title: 'Payments and accounts to look at.' },
+  { key: 'latest', label: 'Latest', icon: ListIcon, title: 'Recent payments, Pro and sign-ups.' },
+  { key: 'settings', label: 'Settings', icon: SlidersHorizontal, title: 'Rates, prices and switches.' },
+]
+
+const problemCount = (d: AdminOverview) =>
+  d.attention.unrecorded.length + d.attention.unconfirmedAccounts.length + d.attention.failedTexts
+
+/** The back office's own tab bar, styled like the app's (components/TabBar.tsx). */
+function AdminTabs({ tab, onChange, problems }: { tab: AdminTab; onChange: (t: AdminTab) => void; problems: number }) {
+  return (
+    <nav
+      aria-label="Admin"
+      className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-md border-t border-line bg-page/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
+    >
+      <ul className="grid h-16 grid-cols-4">
+        {TABS.map(({ key, label, icon: Icon }) => {
+          const active = tab === key
+          return (
+            <li key={key}>
+              <button
+                aria-current={active ? 'page' : undefined}
+                onClick={() => { select(); onChange(key); window.scrollTo({ top: 0 }) }}
+                className={`flex h-full w-full flex-col items-center justify-center gap-1 text-[12px] font-semibold transition-colors ${
+                  active ? 'text-(--t-text)' : 'text-ink-faint'
+                }`}
+              >
+                <span className="relative">
+                  <Icon size={23} strokeWidth={active ? 2.5 : 2} aria-hidden />
+                  {key === 'attention' && problems > 0 && (
+                    <span className="tnum absolute -right-3 -top-1.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-late px-1 text-[11px] font-bold text-white">
+                      {problems > 99 ? '99+' : problems}
+                      <span className="sr-only"> to look at</span>
+                    </span>
+                  )}
+                </span>
+                {label}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </nav>
   )
 }
 
