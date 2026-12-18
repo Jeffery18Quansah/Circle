@@ -26,11 +26,11 @@ export default function Notifications() {
     setTesting(true)
     setTestNote(null)
     try {
-      const { result, scheduled } = await sendTestPush()
+      const { result, scheduled, detail } = await sendTestPush()
       const ok = result === 'sent'
       if (ok) success()
       else warn()
-      setTestNote({ ok, text: TEST_RESULT[result] + (ok && !scheduled ? ' ' + NOT_SCHEDULED : '') })
+      setTestNote({ ok, text: TEST_RESULT[result] + (ok && !scheduled ? ' ' + NOT_SCHEDULED : '') + (!ok && detail ? ` (${detail})` : '') })
     } catch (e) {
       warn()
       setTestNote({ ok: false, text: e instanceof Error ? e.message : TEST_RESULT.failed })

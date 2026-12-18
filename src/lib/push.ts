@@ -152,11 +152,11 @@ export async function savePushPreferences(prefs: Partial<PushPrefs>) {
 export type PushTestResult = 'sent' | 'not_registered' | 'expired' | 'keys_mismatch' | 'keys_missing' | 'failed'
 
 /** Sends a notification to this phone now. `scheduled`: whether the server's daily job is set up. */
-export async function sendTestPush(): Promise<{ result: PushTestResult; scheduled: boolean }> {
+export async function sendTestPush(): Promise<{ result: PushTestResult; scheduled: boolean; detail?: string }> {
   if (!supabase) throw new Error('Accounts are not set up in this version.')
   const sub = await currentSubscription()
   if (!sub) return { result: 'not_registered', scheduled: true }
-  const { data, error } = await supabase.functions.invoke<{ result: PushTestResult; scheduled: boolean }>('push-test', {
+  const { data, error } = await supabase.functions.invoke<{ result: PushTestResult; scheduled: boolean; detail?: string }>('push-test', {
     body: { endpoint: sub.endpoint },
   })
   if (data?.result) return data
