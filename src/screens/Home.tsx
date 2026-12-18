@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useNavigate } from 'react-router-dom'
-import { BellRing, FileText, Plus, Share2 } from 'lucide-react'
+import { BellRing, FileText, Plus, Share2, Smartphone, X } from 'lucide-react'
 import {
   daysUntil, dueDate, finalStatementText, firstName, formatMoney, loadAllSnapshots, relativeDue, reminderText, ringBeads,
   roundSummaryText, turnName,
@@ -20,7 +20,10 @@ import { useAccount } from '../lib/cloud'
 import { missingLinkNote, useMemberLink, withMemberLink } from '../lib/share-links'
 import { useMyName } from '../lib/profile'
 import { NameSheet } from '../components/NameSheet'
-import { Button, Logo, Toast, useToast } from '../components/ui'
+import { Button, IconButton, Logo, Toast, useToast } from '../components/ui'
+import { canCollect, useMyGroups } from '../lib/online'
+import { markSeen, useSeen } from '../lib/news'
+import { GroupRow } from './Groups'
 
 export default function Home() {
   const navigate = useNavigate()
@@ -73,9 +76,13 @@ export default function Home() {
       <NameSheet open={naming} onClose={() => setNaming(false)} />
 
       {empty ? (
-        <Empty onCreate={startNew} />
+        <>
+          <Empty onCreate={startNew} />
+          <MyGroups />
+        </>
       ) : (
         <div className="px-5 pt-8">
+          <CollectNews rows={active} />
           <ChaseList rows={rows} />
           <SwipeHint what="a circle" className="mb-2" />
           <ul className="space-y-3">
@@ -93,6 +100,8 @@ export default function Home() {
             </>
           )}
 
+          <div className="-mx-5"><MyGroups /></div>
+
           <div className="bottom-tabbar pointer-events-none fixed inset-x-0 z-20 mx-auto flex max-w-md justify-end px-5 pb-4">
             <Button onClick={startNew} className="pointer-events-auto shadow-[0_12px_28px_-10px_rgba(37,71,208,.75)]">
               <Plus size={20} strokeWidth={2.5} /> New circle
@@ -101,6 +110,44 @@ export default function Home() {
         </div>
       )}
     </div>
+  )
+}
+
+/** Groups other organizers run that you're a member of (see My groups). */
+function MyGroups() {
+  const groups = useMyGroups()
+  if (groups.length === 0) return null
+  return (
+    <section className="px-5 pt-10">
+      <h2 className="font-display text-[20px] font-semibold">Groups you're in</h2>
+      <ul className="mt-3 overflow-hidden rounded-[22px] bg-surface">
+        {groups.map((g, i) => <GroupRow key={`${g.token ?? g.name}:${i}`} group={g} />)}
+      </ul>
+    </section>
+  )
+}
+
+/** Shown once: members can now pay the organizer in the app. */
+function CollectNews({ rows }: { rows: Snapshot[] }) {
+  const seen = useSeen('collect-card')
+  const target = rows.find((r) => canCollect(r.circle.currency) && !r.circle.sample)
+  if (seen || !target) return null
+  return (
+    <section className="relative mb-6 rounded-[24px] bg-(--t-soft) p-5 pr-12" style={themeVars(BRAND)} aria-label="New in Circle">
+      <span className="rounded-full bg-(--t) px-2.5 py-0.5 text-[12px] font-bold text-(--t-on)">New</span>
+      <h2 className="mt-2 font-display text-[20px] font-semibold leading-tight">Members can pay you in the app</h2>
+      <p className="mt-1 text-[15px] text-ink-soft">
+        With mobile money or card, from their member link. It's recorded for you, and paid to your own MoMo or bank account. Free for you.
+      </p>
+      <Link
+        to={`/c/${target.circle.id}?collect=1`}
+        onClick={() => markSeen('collect-card')}
+        className="mt-3 inline-flex h-11 items-center gap-2 rounded-full bg-(--t) px-5 text-[15px] font-semibold text-(--t-on) active:bg-(--t-deep)"
+      >
+        <Smartphone size={18} /> Set it up
+      </Link>
+      <IconButton label="Hide this" className="!absolute right-2 top-2" onClick={() => markSeen('collect-card')}><X size={18} /></IconButton>
+    </section>
   )
 }
 

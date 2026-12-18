@@ -123,6 +123,15 @@ const listeners = new Set<() => void>()
 function setState(next: SyncState) {
   state = next
   listeners.forEach((l) => l())
+  if (next.status === 'synced') afterSync.forEach((task) => task())
+}
+
+const afterSync = new Set<() => void>()
+
+/** Runs `task` each time a sync finishes, e.g. once circles from the cloud are on this phone. */
+export function onSynced(task: () => void) {
+  afterSync.add(task)
+  return () => { afterSync.delete(task) }
 }
 
 export function useSyncState() {

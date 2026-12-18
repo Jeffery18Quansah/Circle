@@ -75,6 +75,7 @@ function SignIn() {
         success()
         if (params.get('next') === 'pro') navigate('/pro', { replace: true }) // they came from the Pro screen
         else if (params.get('next') === 'notifications') navigate('/notifications', { replace: true })
+        else if (params.get('next') === 'groups') navigate('/groups', { replace: true })
       })
       .catch((e: Error) => { warn(); setError(e.message) })
       .finally(() => setBusy(false))

@@ -134,3 +134,31 @@ export function formatReportPush(opts: {
     tag: `report:${opts.reportId}`,
   }
 }
+
+/** To the organizer: a member paid online, and it's on its way to their account. */
+export function formatOnlinePaidPush(opts: {
+  circleId: string
+  circleName: string
+  memberName: string
+  amount: number
+  currency: string
+  reference: string
+}) {
+  const who = firstName(opts.memberName) || 'A member'
+  return {
+    title: `${who} paid online`,
+    body: `${formatMoney(opts.amount, opts.currency)} for ${opts.circleName}. It's recorded for you, and paid to your account.`,
+    url: `/#/c/${opts.circleId}`,
+    tag: `online:${opts.reference}`,
+  }
+}
+
+/** To the member who paid, when they've signed in and proved their number. */
+export function formatPaymentReceiptPush(opts: { circleName: string; amount: number; currency: string; reference: string }) {
+  return {
+    title: 'Payment received',
+    body: `Your ${formatMoney(opts.amount, opts.currency)} for ${opts.circleName} went through.`,
+    url: '/#/groups',
+    tag: `receipt:${opts.reference}`,
+  }
+}

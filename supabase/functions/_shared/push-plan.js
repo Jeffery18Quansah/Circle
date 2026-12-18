@@ -194,4 +194,22 @@ function formatReportPush(opts) {
 		tag: `report:${opts.reportId}`
 	};
 }
-export { formatReportPush, planPushNotifications, todayIn };
+/** To the organizer: a member paid online, and it's on its way to their account. */
+function formatOnlinePaidPush(opts) {
+	return {
+		title: `${firstName(opts.memberName) || "A member"} paid online`,
+		body: `${formatMoney(opts.amount, opts.currency)} for ${opts.circleName}. It's recorded for you, and paid to your account.`,
+		url: `/#/c/${opts.circleId}`,
+		tag: `online:${opts.reference}`
+	};
+}
+/** To the member who paid, when they've signed in and proved their number. */
+function formatPaymentReceiptPush(opts) {
+	return {
+		title: "Payment received",
+		body: `Your ${formatMoney(opts.amount, opts.currency)} for ${opts.circleName} went through.`,
+		url: "/#/groups",
+		tag: `receipt:${opts.reference}`
+	};
+}
+export { formatOnlinePaidPush, formatPaymentReceiptPush, formatReportPush, planPushNotifications, todayIn };

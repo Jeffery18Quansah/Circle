@@ -1,6 +1,7 @@
 // The data behind the member page: one call to the database function get_shared_circle
 // (supabase/migrations/0005_member_reports.sql). No sign-in; the link's token is the only key.
 import type { FeeType, Frequency, Member } from '../lib/db'
+import type { CollectFees } from '../lib/collect'
 
 export interface SharedCircle {
   circle: {
@@ -20,6 +21,7 @@ export interface SharedCircle {
   payouts: { round: number; memberId: string; amount: number; fee?: number; paidAt: number }[]
   events: { at: number; text: string }[]              // newest first, without proof lines
   reports: { round: number; memberId: string; amount: number }[] // sent by members, not confirmed yet
+  collect: CollectFees | null                         // the rates when members can pay online, else null
   updatedAt: number | null                            // when the organizer's phone last sent a change
 }
 
@@ -80,6 +82,8 @@ interface RawSharedCircle {
   payouts: { round: number; memberId: string; amount: number; fee?: number | null; paidAt: number }[]
   events: SharedCircle['events']
   reports?: SharedCircle['reports']                   // missing before migration 0005
+  collect?: { circlePercent: number | string; paystackPercent: number | string; capMinor: number | null } | null // from 0012
+  online?: { round: number; memberId: string; amount: number | string }[] // paid online, not in the organizer's books yet
   updatedAt: string | null
 }
 
@@ -97,10 +101,80 @@ function normalize(raw: RawSharedCircle): SharedCircle {
       joinedRound: m.joinedRound ?? undefined,
       leftRound: m.leftRound ?? undefined,
     })),
-    payments: raw.payments.map((p) => ({ ...p, amount: p.amount ?? undefined, fine: p.fine ?? undefined })),
+    payments: withOnline(raw.payments.map((p) => ({ ...p, amount: p.amount ?? undefined, fine: p.fine ?? undefined })), raw),
     payouts: raw.payouts.map((p) => ({ ...p, fee: p.fee ?? undefined })),
     events: raw.events,
     reports: raw.reports ?? [],
+    collect: raw.collect
+      ? { circlePercent: Number(raw.collect.circlePercent), paystackPercent: Number(raw.collect.paystackPercent), capMinor: raw.collect.capMinor ?? null }
+      : null,
     updatedAt: raw.updatedAt ? Date.parse(raw.updatedAt) : null,
   }
+}
+
+/**
+ * Online payments Paystack confirmed count as paid straight away, before the organizer's phone adds them to its books.
+ * A record with no amount already means paid in full, so it stays as it is.
+ */
+function withOnline(payments: SharedCircle['payments'], raw: RawSharedCircle): SharedCircle['payments'] {
+  const out = payments.map((p) => ({ ...p }))
+  for (const o of raw.online ?? []) {
+    const amount = Number(o.amount)
+    const p = out.find((x) => x.round === o.round && x.memberId === o.memberId)
+    if (!p) out.push({ round: o.round, memberId: o.memberId, paidAt: Date.now(), amount })
+    else if (p.amount !== undefined) p.amount = Math.round((p.amount + amount) * 100) / 100
+  }
+  return out
+}
+
+// ---------- paying online (supabase/functions/collect-start and collect-check) ----------
+
+async function callFunction(name: string, body: unknown) {
+  if (!URL_BASE || !KEY) throw new Error('Not set up')
+  return fetch(`${URL_BASE}/functions/v1/${name}`, {
+    method: 'POST',
+    headers: { apikey: KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+const PAY_PROBLEMS: Record<string, string> = {
+  link_inactive: 'This link was turned off. Ask your organizer for a new one.',
+  not_collecting: "Your organizer has turned off paying online. Pay them directly instead.",
+  nothing_owed: 'Nothing is owed for that round any more. Reload the page to see the latest.',
+  too_much: "That's more than is owed for that round.",
+  bad_amount: 'Check the amount. The smallest payment online is GH₵1.',
+  already_started: 'A payment for this round is already open. Finish or cancel it, or try again in 30 minutes.',
+  too_many: 'Too many payments started. Try again in an hour.',
+  paystack_refused: "Paystack couldn't start the payment. Try again in a moment.",
+}
+
+/** Starts a Paystack checkout for one round and goes to it. The server works out the amounts. */
+export async function startPayment(token: string, pay: { memberId: string; round: number; amount: number; email?: string }) {
+  const response = await callFunction('collect-start', { token, ...pay }).catch(() => null)
+  const reply = await response?.json().catch(() => null)
+  if (response?.ok && reply?.url) {
+    window.location.assign(reply.url)
+    return
+  }
+  throw new Error(PAY_PROBLEMS[reply?.error ?? ''] ?? "Couldn't start the payment. Check your connection and try again.")
+}
+
+export type PayResult = 'paid' | 'failed' | 'waiting'
+
+/** After Paystack sends them back: asks until there's an answer, for about a minute. */
+export async function waitForMemberPayment(token: string, reference: string, stopped: () => boolean): Promise<PayResult> {
+  for (let i = 0; i < 12 && !stopped(); i++) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, 5000))
+    const response = await callFunction('collect-check', { token, reference }).catch(() => null)
+    const reply = await response?.json().catch(() => null)
+    if (reply?.status === 'paid' || reply?.status === 'failed') return reply.status
+  }
+  return 'waiting'
+}
+
+/** The payment Paystack is returning from, if any: ?reference=pay-… on the member link. */
+export function paymentReturn() {
+  const reference = new URLSearchParams(window.location.search).get('reference')
+  return reference && /^pay-[a-f0-9-]{36}$/.test(reference) ? reference : null
 }

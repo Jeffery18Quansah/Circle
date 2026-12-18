@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Bell, ChevronRight, CircleHelp, Vibrate, CloudUpload, DatabaseBackup, Download, Sparkles, UserRound } from 'lucide-react'
+import { Bell, ChevronRight, CircleHelp, UsersRound, Vibrate, CloudUpload, DatabaseBackup, Download, Sparkles, UserRound } from 'lucide-react'
 import { lastBackupAt } from '../lib/backup'
 import { useProUntil } from '../lib/pro'
 import { install, useInstallWay } from '../lib/install'
@@ -80,13 +80,22 @@ export default function Settings() {
             </Link>
           </li>
         )}
+        {supabase && (
+          <li className="border-b-2 border-page">
+            <Link to="/groups" className="block active:bg-line">
+              <Row icon={<UsersRound size={20} />} title="My groups" detail="Circles you're a member of, from any organizer">
+                <ChevronRight size={20} className="text-ink-faint" aria-hidden />
+              </Row>
+            </Link>
+          </li>
+        )}
         {pushConfigured && (
           <li className="border-b-2 border-page">
             <Link to="/notifications" className="block active:bg-line">
               <Row
                 icon={<Bell size={20} />}
                 title="Notifications"
-                detail="Reminders, payment reports, and payouts"
+                detail="Reminders, payments, and payouts"
               >
                 <ChevronRight size={20} className="text-ink-faint" aria-hidden />
               </Row>

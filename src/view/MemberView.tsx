@@ -7,7 +7,9 @@ import { buildLedger, ringBeads, round2, shareCaption, turnName } from '../lib/l
 import { BRAND, getTheme, themeVars } from '../lib/theme'
 import { Ring } from '../components/Ring'
 import { Calabash, PatternBand } from '../components/Art'
-import { getSharedCircleService, tokenFromAddress, type SharedCircle } from './shared-circle'
+import {
+  getSharedCircleService, paymentReturn, tokenFromAddress, waitForMemberPayment, type PayResult, type SharedCircle,
+} from './shared-circle'
 import { MemberRecord } from './MemberRecord'
 
 type State =
@@ -22,6 +24,9 @@ export default function MemberView() {
   const [token] = useState(tokenFromAddress)
   const [state, setState] = useState<State>(token ? { status: 'loading' } : { status: 'inactive' })
   const [attempt, setAttempt] = useState(0)
+  // Coming back from Paystack's checkout with ?reference=pay-…
+  const [returning] = useState(paymentReturn)
+  const [payment, setPayment] = useState<PayResult | 'checking' | null>(returning ? 'checking' : null)
 
   // effect
   useEffect(() => {
@@ -30,6 +35,18 @@ export default function MemberView() {
       .then((data) => setState(data ? { status: 'ready', data } : { status: 'inactive' }))
       .catch(() => setState({ status: 'error' }))
   }, [token, attempt])
+
+  useEffect(() => {
+    if (!token || !returning) return
+    window.history.replaceState(null, '', window.location.pathname) // so a reload doesn't check again
+    let stopped = false
+    waitForMemberPayment(token, returning, () => stopped).then((result) => {
+      if (stopped) return
+      setPayment(result)
+      if (result === 'paid') reload()
+    })
+    return () => { stopped = true }
+  }, [])
 
   useEffect(() => {
     if (state.status === 'ready') document.title = `${state.data.circle.name} · Circle`
@@ -49,7 +66,9 @@ export default function MemberView() {
       .catch(() => { /* keep showing what we have */ })
   }
 
-  if (state.status === 'ready' && token) return <CirclePage data={state.data} token={token} onReported={reload} />
+  if (state.status === 'ready' && token) {
+    return <CirclePage data={state.data} token={token} onReported={reload} payment={payment} onPaymentSeen={() => setPayment(null)} />
+  }
 
   return (
     <div className="min-h-dvh" style={themeVars(BRAND)}>
@@ -98,9 +117,22 @@ export default function MemberView() {
   )
 }
 
-interface CirclePageProps { data: SharedCircle; token: string; onReported: () => void }
+interface CirclePageProps {
+  data: SharedCircle
+  token: string
+  onReported: () => void
+  payment: PayResult | 'checking' | null
+  onPaymentSeen: () => void
+}
 
-function CirclePage({ data, token, onReported }: CirclePageProps) {
+const PAYMENT_NOTE: Record<PayResult | 'checking', string> = {
+  checking: 'Checking your payment…',
+  paid: 'Payment received. Your organizer has been told, and it shows below.',
+  failed: "That payment didn't go through. Nothing was taken. You can try again.",
+  waiting: "Your payment hasn't come through yet. If you approved it, it will show here soon.",
+}
+
+function CirclePage({ data, token, onReported, payment, onPaymentSeen }: CirclePageProps) {
   // state
   const [selected, setSelected] = useState<Member | null>(null)
   const [allHistory, setAllHistory] = useState(false)
@@ -164,6 +196,18 @@ function CirclePage({ data, token, onReported }: CirclePageProps) {
         </div>
       </PatternBand>
 
+      {payment && (
+        <div
+          role="status"
+          className={`mx-5 mt-6 flex items-start gap-3 rounded-[22px] p-4 text-[15px] font-medium ${payment === 'failed' ? 'bg-late-soft text-late' : 'bg-(--t-soft)'}`}
+        >
+          <span className="flex-1">{PAYMENT_NOTE[payment]}</span>
+          {payment !== 'checking' && (
+            <button onClick={onPaymentSeen} className="-m-1 h-8 rounded-full px-2 text-[14px] font-semibold opacity-80">OK</button>
+          )}
+        </div>
+      )}
+
       {!complete && (
         <Section title="This round" detail={`${paidIds.size} of ${members.length} paid`}>
           <ul className="overflow-hidden rounded-[22px] bg-surface">
@@ -197,7 +241,9 @@ function CirclePage({ data, token, onReported }: CirclePageProps) {
             })}
           </ul>
           {paidIds.size < members.length && (
-            <p className="mt-3 text-[14px] text-ink-soft">Paid already? Tap your name to tell your organizer.</p>
+            <p className="mt-3 text-[14px] text-ink-soft">
+              {data.collect ? 'Tap your name to pay online, or to tell your organizer you’ve paid.' : 'Paid already? Tap your name to tell your organizer.'}
+            </p>
           )}
         </Section>
       )}
@@ -279,6 +325,9 @@ function CirclePage({ data, token, onReported }: CirclePageProps) {
       <p className="mt-6 px-5 text-center text-[14px] text-ink-soft">
         Kept by your organizer with Circle
         {data.updatedAt && <><br />Updated {ago(data.updatedAt)}</>}
+      </p>
+      <p className="mt-3 px-5 text-center text-[14px]">
+        <a href="/#/groups" className="font-semibold text-(--t-text) underline underline-offset-4">In more than one circle? See them all in Circle</a>
       </p>
 
       {selected && (

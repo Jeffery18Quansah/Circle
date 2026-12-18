@@ -1,11 +1,14 @@
 import { useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowLeft, ArrowUpDown, BellRing, Check, ChevronRight, Coins, FileSpreadsheet, FileText, History, Languages, Link2, MessageSquareText,
-  MoreHorizontal, Pencil, Receipt, RotateCcw, Share2, Trash2, X,
+  MoreHorizontal, Pencil, Receipt, RotateCcw, Share2, Smartphone, Trash2, X,
 } from 'lucide-react'
+import { canCollect } from '../lib/online'
+import { markSeen, useSeen } from '../lib/news'
+import { CollectSheet } from './CollectSheet'
 import { db, type Member } from '../lib/db'
 import {
   FREQUENCY_LABEL, daysUntil, deleteCircle, dueDate, feeLabel, finalStatementText, firstName, formatDay, formatMoney, getPayment,
@@ -50,6 +53,10 @@ export default function CircleDetail() {
   const [paymentFor, setPaymentFor] = useState<PaymentTarget | null>(null)
   const [swapping, setSwapping] = useState(false)
   const [linkSheet, setLinkSheet] = useState(false)
+  const [params, setParams] = useSearchParams()
+  // Home's "New" card opens the circle with ?collect=1.
+  const [collect, setCollect] = useState(() => params.get('collect') === '1')
+  const collectSeen = useSeen('collect-menu')
   const [languages, setLanguages] = useState(false)
   const [autoSms, setAutoSms] = useState(false)
   const [remindFor, setRemindFor] = useState<Member | 'choose' | null>(null)
@@ -535,6 +542,16 @@ export default function CircleDetail() {
         signedIn={account !== null}
         onSignIn={() => { setLinkSheet(false); navigate('/account') }}
       />
+      <CollectSheet
+        open={collect}
+        onClose={() => { setCollect(false); if (params.has('collect')) setParams({}, { replace: true }) }}
+        circleId={circle.id}
+        circleName={circle.name}
+        currency={circle.currency}
+        amount={circle.amount}
+        signedIn={account !== null}
+        onSignIn={() => { setCollect(false); navigate('/account') }}
+      />
       <LanguageSheet open={languages} onClose={() => setLanguages(false)} snapshot={snapshot} />
       <AutoSmsSheet open={autoSms} onClose={() => setAutoSms(false)} snapshot={snapshot} />
       <HistorySheet open={history} onClose={() => setHistory(false)} circleId={circle.id} />
@@ -581,6 +598,12 @@ export default function CircleDetail() {
             <MenuItem onClick={() => { setMenu(false); openAutoSms() }}>
               <MessageSquareText size={20} /> Automatic SMS
               {!pro && <ProBadge />}
+            </MenuItem>
+          )}
+          {canCollect(circle.currency) && !circle.sample && (
+            <MenuItem onClick={() => { setMenu(false); markSeen('collect-menu', 'collect-card'); setCollect(true) }}>
+              <Smartphone size={20} /> Payments online
+              {!collectSeen && <span className="ml-auto rounded-full bg-(--t) px-2 py-0.5 text-[12px] font-bold text-(--t-on)">New</span>}
             </MenuItem>
           )}
           {memberLinksAvailable && (

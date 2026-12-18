@@ -169,8 +169,8 @@ export default function Notifications() {
                   onChange={() => togglePref('reminders')}
                 />
                 <ToggleRow
-                  title="Member payment reports"
-                  detail="When someone taps “I’ve paid” on a member link"
+                  title="Member payments"
+                  detail="When someone pays online or taps “I’ve paid” on a member link"
                   checked={state.prefs.reports}
                   onChange={() => togglePref('reports')}
                 />
@@ -187,7 +187,7 @@ export default function Notifications() {
             {state.subscribed && (
               <section className="rounded-[24px] bg-surface p-5">
                 <p className="text-[15px] leading-relaxed text-ink-soft">
-                  Reminders and payout alerts come once a day, around 8 in the morning. “I’ve paid” reports come straight away.
+                  Reminders and payout alerts come once a day, around 8 in the morning. Payments and “I’ve paid” reports come straight away, and so does word that your own payment in someone’s circle went through.
                 </p>
                 <Button variant="secondary" className="mt-4 w-full" disabled={testing} onClick={sendTest}>
                   {testing && <LoaderCircle size={18} className="animate-spin" />}
