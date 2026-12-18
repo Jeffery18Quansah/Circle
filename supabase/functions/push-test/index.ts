@@ -37,7 +37,7 @@ Deno.serve(async (req) => {
   const code = res.codes[0]
   const result = res.sent ? 'sent'
     : code === 404 || code === 410 ? 'expired' // the phone dropped it; it's been removed
-    : code === 401 || code === 403 ? 'keys_mismatch' // made with other keys than the server's
+    : code === 401 || code === 403 || /VapidPkHashMismatch|mismatch/i.test(res.errors[0] ?? '') ? 'keys_mismatch' // made with other keys than the server's
     : 'failed'
   // The push service's own words, so a failure can be looked into.
   return reply(200, { result, scheduled, detail: res.errors[0] })

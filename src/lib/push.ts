@@ -82,6 +82,32 @@ async function forgetThisDevice() {
   if (supabase) await supabase.from('push_subscriptions').delete().eq('endpoint', endpoint)
 }
 
+/**
+ * False when the phone's subscription was made with a different key than this version uses
+ * (the keys were changed). Push services then refuse every message (Apple: VapidPkHashMismatch).
+ * True when the browser doesn't say which key it used.
+ */
+function madeWithCurrentKey(sub: PushSubscription) {
+  const used = sub.options?.applicationServerKey
+  if (!used) return true
+  return encodeKey(used) === encodeKey(urlBase64ToUint8Array(VAPID_PUBLIC_KEY).buffer as ArrayBuffer)
+}
+
+/** This phone's subscription, replaced first if it was made with an old key. */
+async function subscription(reg: ServiceWorkerRegistration) {
+  let sub = await reg.pushManager.getSubscription()
+  if (sub && !madeWithCurrentKey(sub)) {
+    const old = sub.endpoint
+    await sub.unsubscribe().catch(() => {})
+    if (supabase) await supabase.from('push_subscriptions').delete().eq('endpoint', old)
+    sub = null
+  }
+  return sub ?? reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+  })
+}
+
 export async function loadPushState(): Promise<PushState> {
   const permission: NotificationPermission = pushSupported ? Notification.permission : 'denied'
   const sub = await currentSubscription()
@@ -109,14 +135,7 @@ export async function enablePush(): Promise<PushState> {
     return { permission, subscribed: false, prefs: DEFAULT_PUSH_PREFS }
   }
 
-  const reg = await navigator.serviceWorker.ready
-  let sub = await reg.pushManager.getSubscription()
-  if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
-    })
-  }
+  const sub = await subscription(await navigator.serviceWorker.ready)
 
   await saveSubscriptionToServer(sub)
   // Ensure a preferences row exists with defaults, then keep the time zone current.
@@ -145,10 +164,6 @@ export async function savePushPreferences(prefs: Partial<PushPrefs>) {
   if (error) throw new Error("Couldn't save your notification settings. Check your connection.")
 }
 
-/**
- * Call once at startup. Keeps this phone's subscription linked to whoever is signed in,
- * and unlinks it before signing out so the next person doesn't get the previous organizer's alerts.
- */
 export type PushTestResult = 'sent' | 'not_registered' | 'expired' | 'keys_mismatch' | 'keys_missing' | 'failed'
 
 /** Sends a notification to this phone now. `scheduled`: whether the server's daily job is set up. */
@@ -165,13 +180,22 @@ export async function sendTestPush(): Promise<{ result: PushTestResult; schedule
   throw new Error("Couldn't reach Circle. Check your connection and try again.")
 }
 
+/**
+ * Call once at startup. Keeps this phone's subscription linked to whoever is signed in,
+ * and unlinks it before signing out so the next person doesn't get the previous organizer's alerts.
+ */
 export function startPush() {
   if (!pushConfigured || !pushSupported || !supabase) return
   onBeforeSignOut(forgetThisDevice)
   supabase.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
       currentSubscription()
-        .then((sub) => { if (sub && Notification.permission === 'granted') return saveSubscriptionToServer(sub) })
+        .then(async (sub) => {
+          if (!sub || Notification.permission !== 'granted') return
+          // A link made with an old key gets nothing, so swap it for a new one.
+          const current = madeWithCurrentKey(sub) ? sub : await subscription(await navigator.serviceWorker.ready)
+          return saveSubscriptionToServer(current)
+        })
         .catch(() => { /* offline or not ready yet */ })
     }
   })
