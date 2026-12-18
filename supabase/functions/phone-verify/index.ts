@@ -10,6 +10,8 @@ import { internationalNumber } from '../_shared/collect.js' // built from src/li
 
 const MINUTES = 10
 const TRIES = 5
+// Code texts for everyone in a day. Raise it with the PHONE_CODES_PER_DAY secret as Circle grows.
+const DAILY_LIMIT = Number(Deno.env.get('PHONE_CODES_PER_DAY')) || 500
 
 async function hash(text: string) {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
@@ -32,12 +34,21 @@ Deno.serve(async (req) => {
   const since = (ms: number) => new Date(Date.now() - ms).toISOString()
 
   if (body.action === 'send') {
-    const [mine, theirs] = await Promise.all([
-      db.from('phone_codes').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gt('created_at', since(3_600_000)),
-      db.from('phone_codes').select('id', { count: 'exact', head: true }).eq('phone', phone).gt('created_at', since(86_400_000)),
+    // Every code is a paid text, and accounts are free, so there are limits per account, per number and overall.
+    const count = (q: PromiseLike<{ count: number | null; error: unknown }>) =>
+      Promise.resolve(q).then((r) => (r.error ? Infinity : r.count ?? 0))
+    const codes = () => db.from('phone_codes').select('id', { count: 'exact', head: true })
+    const [hour, day, number, everyone] = await Promise.all([
+      count(codes().eq('user_id', user.id).gt('created_at', since(3_600_000))),
+      count(codes().eq('user_id', user.id).gt('created_at', since(86_400_000))),
+      count(codes().eq('phone', phone).gt('created_at', since(86_400_000))),
+      count(codes().gt('created_at', since(86_400_000))),
     ])
-    if (mine.error || theirs.error) return reply(500, { error: 'try_again' })
-    if ((mine.count ?? 0) >= 3 || (theirs.count ?? 0) >= 5) return reply(429, { error: 'too_many' })
+    if (everyone >= DAILY_LIMIT) {
+      console.error('Daily limit for code texts reached')
+      return reply(429, { error: 'busy' })
+    }
+    if (hour >= 3 || day >= 6 || number >= 5) return reply(429, { error: 'too_many' })
 
     const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0')
     const { error } = await db.from('phone_codes').insert({

@@ -43,8 +43,11 @@ Deno.serve(async (req) => {
   }
 
   if (body.action === 'confirm') {
+    // A change waits in `pending` until now, so money keeps going to the confirmed account until then.
+    const { data: row } = await admin.from('collect_accounts').select('pending').eq('owner_id', user.id).maybeSingle()
     const { data, error } = await admin.from('collect_accounts')
-      .update({ confirmed_at: new Date().toISOString() }).eq('owner_id', user.id).select('owner_id')
+      .update({ ...(row?.pending ?? {}), pending: null, confirmed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+      .eq('owner_id', user.id).select('owner_id')
     if (error) {
       console.error(error)
       return reply(500, { error: 'try_again' })
@@ -84,10 +87,12 @@ Deno.serve(async (req) => {
     `/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`,
   )
 
-  const { data: existing } = await admin.from('collect_accounts').select('subaccount_code').eq('owner_id', user.id).maybeSingle()
+  const { data: existing } = await admin.from('collect_accounts').select('subaccount_code, confirmed_at').eq('owner_id', user.id).maybeSingle()
+  // A confirmed account is live: changing it makes a new subaccount, used only once this one is confirmed.
+  const live = Boolean(existing?.confirmed_at)
   const businessName = String(user.user_metadata?.name || user.email || 'Circle organizer').slice(0, 100)
   const details = { business_name: businessName, settlement_bank: bankCode, account_number: accountNumber }
-  const saved = existing
+  const saved = existing && !live
     ? await paystack<{ subaccount_code?: string; account_name?: string }>(
         `/subaccount/${encodeURIComponent(existing.subaccount_code)}`, { method: 'PUT', body: details })
     : await paystack<{ subaccount_code?: string; account_name?: string }>(
@@ -97,18 +102,23 @@ Deno.serve(async (req) => {
     return reply(400, { error: 'account_not_accepted', detail: saved.message })
   }
 
-  const accountName = (resolved.data?.account_name || saved.data?.account_name || '').trim()
-  const subaccountCode = saved.data?.subaccount_code || existing?.subaccount_code
+  const subaccountCode = saved.data?.subaccount_code || (live ? undefined : existing?.subaccount_code)
   if (!subaccountCode) return reply(502, { error: 'paystack_unavailable' })
-  if (!accountName) return reply(400, { error: 'name_not_found' })
+  // Paystack doesn't name every mobile money wallet. The number is already proved to be theirs, so it stands in.
+  const found = (resolved.data?.account_name || saved.data?.account_name || '').trim()
+  if (!found && kind === 'bank') return reply(400, { error: 'name_not_found' })
+  const accountName = found || `${accountNumber.slice(0, 3)} ${accountNumber.slice(3, 6)} ${accountNumber.slice(6)}`
 
-  const { error } = await admin.from('collect_accounts').upsert({
-    owner_id: user.id, subaccount_code: subaccountCode, kind, bank_code: bankCode, bank_name: bank.name,
-    account_last4: accountNumber.slice(-4), account_name: accountName, confirmed_at: null, updated_at: new Date().toISOString(),
-  })
+  const account = {
+    subaccount_code: subaccountCode, kind, bank_code: bankCode, bank_name: bank.name,
+    account_last4: accountNumber.slice(-4), account_name: accountName,
+  }
+  const { error } = live
+    ? await admin.from('collect_accounts').update({ pending: account }).eq('owner_id', user.id)
+    : await admin.from('collect_accounts').upsert({ owner_id: user.id, ...account, pending: null, confirmed_at: null, updated_at: new Date().toISOString() })
   if (error) {
     console.error(error)
     return reply(500, { error: 'try_again' })
   }
-  return reply(200, { accountName, bankName: bank.name, last4: accountNumber.slice(-4) })
+  return reply(200, { accountName, named: Boolean(found), bankName: bank.name, last4: accountNumber.slice(-4) })
 })

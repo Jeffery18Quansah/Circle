@@ -9,6 +9,9 @@ import { loadCircle } from '../_shared/circle-data.ts'
 import { completeMemberPayment } from '../_shared/collect-complete.ts'
 import { COLLECT_CURRENCY, MIN_PAYMENT_MINOR, feesFor, payable, validEmail } from '../_shared/collect.js' // built from src/lib/collect.ts
 
+// How long a checkout page is treated as still open.
+const OPEN_FOR_MS = 30 * 60_000
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return preflight()
   const site = Deno.env.get('SITE_URL')?.replace(/\/+$/, '')
@@ -40,15 +43,19 @@ Deno.serve(async (req) => {
   ])
   if (!fees || !account) return reply(403, { error: 'not_collecting' })
 
-  // An earlier checkout for the same round that's still open: if Paystack says it was paid, count it;
-  // otherwise close it, so this one can start.
-  const { data: open } = await db.from('collect_payments').select('reference, total_minor, currency')
+  // An earlier checkout for the same round that's still open: if Paystack says it was paid, count it.
+  // Paystack calls a checkout that's open but not paid yet 'abandoned' too, so a recent one is reused
+  // (same amount) or blocks a new one: otherwise both pages could be paid. Older ones are closed.
+  const { data: open } = await db.from('collect_payments').select('reference, total_minor, amount_minor, currency, created_at, checkout_url')
     .eq('owner_id', owner).eq('circle_id', circleId).eq('member_id', memberId).eq('round', round).eq('status', 'started')
   for (const old of open ?? []) {
     const check = await paystack<{ status: string; amount: number; currency: string }>(`/transaction/verify/${encodeURIComponent(old.reference)}`)
     const status = check.data?.status
     if (check.ok && status === 'success') {
       await completeMemberPayment(db, old.reference, check.data!.amount, check.data!.currency)
+    } else if (check.ok && status === 'abandoned' && Date.now() - Date.parse(old.created_at) < OPEN_FOR_MS) {
+      if (old.amount_minor === asked && old.checkout_url) return reply(200, { url: old.checkout_url, reference: old.reference })
+      return reply(409, { error: 'already_started' })
     } else if ((check.ok && ['abandoned', 'failed', 'reversed'].includes(status ?? '')) || check.status === 400 || check.status === 404) {
       // Paystack has no payment coming for it (400/404: the checkout was never opened).
       await db.from('collect_payments').update({ status: 'abandoned' }).eq('reference', old.reference).eq('status', 'started')
@@ -116,5 +123,6 @@ Deno.serve(async (req) => {
     await db.from('collect_payments').update({ status: 'abandoned' }).eq('reference', reference)
     return reply(502, { error: 'paystack_refused' })
   }
+  await db.from('collect_payments').update({ checkout_url: started.data.authorization_url }).eq('reference', reference)
   return reply(200, { url: started.data.authorization_url, reference })
 })

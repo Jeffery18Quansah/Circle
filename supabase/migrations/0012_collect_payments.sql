@@ -125,6 +125,7 @@ create table public.collect_accounts (
   account_last4   text not null,
   account_name    text not null,  -- the name Paystack has for the account
   confirmed_at    timestamptz,    -- the organizer said the name is theirs
+  pending         jsonb,          -- a changed account, waiting to be confirmed; payments keep going to the one above
   updated_at      timestamptz not null default now()
 );
 
@@ -154,7 +155,8 @@ create table public.collect_payments (
   created_at   timestamptz not null default now(),
   paid_at      timestamptz,
   recorded_at  timestamptz,  -- the organizer's phone added it to their books
-  notified_at  timestamptz
+  notified_at  timestamptz,
+  checkout_url text          -- Paystack's page, so tapping Pay again reopens it instead of starting a second one
 );
 -- One open checkout per person per round, so a double tap can't start two.
 create unique index collect_payments_one_open on public.collect_payments (owner_id, circle_id, member_id, round)

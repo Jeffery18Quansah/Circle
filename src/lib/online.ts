@@ -24,7 +24,8 @@ async function call<T>(name: string, body: Record<string, unknown>): Promise<T> 
 
 const PHONE_PROBLEMS: Record<string, string> = {
   bad_number: "That doesn't look like a phone number. Include the 0, e.g. 024 123 4567.",
-  too_many: 'Too many codes asked for. Try again in an hour.',
+  too_many: 'Too many codes asked for. Try again later.',
+  busy: 'Codes are busy right now. Try again tomorrow.',
   sms_unavailable: "Texts can't be sent right now. Try again later.",
   sms_failed: "Couldn't text that number. Check it and try again.",
   wrong_code: "That code isn't right. Check the text and try again.",
@@ -138,7 +139,7 @@ export const listPayoutBanks = () =>
 
 /** Saves where payments go. Returns the name Paystack has for the account, for the organizer to confirm. */
 export const savePayoutAccount = (kind: 'momo' | 'bank', bankCode: string, accountNumber: string) =>
-  call<{ accountName: string; bankName: string; last4: string }>('collect-setup', { action: 'save', kind, bankCode, accountNumber })
+  call<{ accountName: string; named: boolean; bankName: string; last4: string }>('collect-setup', { action: 'save', kind, bankCode, accountNumber })
     .catch((e: Error) => { throw setupProblem(e) })
 
 export const confirmPayoutAccount = () =>
@@ -169,7 +170,7 @@ export async function setCollecting(circleId: string, enabled: boolean) {
 
 let recording: Promise<void> | null = null
 
-/** Adds payments members made online to this phone's books. The server is told first, so two phones can't both add one. */
+/** Adds payments members made online to this phone's books, then marks them recorded on the server. */
 export function recordOnlinePayments() {
   recording ??= (async () => {
     if (!supabase || !(await currentUserId())) return
@@ -179,9 +180,10 @@ export function recordOnlinePayments() {
     for (const p of data) {
       const [circle, member] = await Promise.all([db.circles.get(p.circle_id), db.members.get(p.member_id)])
       if (!circle || member?.circleId !== circle.id) continue // deleted on this phone, or not here yet: leave it for a phone that has it
-      const { data: mine, error: claimError } = await supabase.rpc('claim_online_payment', { p_reference: p.reference })
-      if (claimError || !mine) continue
+      // Into the books first, then tell the server. If the app closes in between, the next check finds it
+      // still 'paid' and claims it; recording the same reference twice does nothing.
       await recordOnlinePayment(circle, p.round, member, p.amount_minor / 100, p.reference)
+      await supabase.rpc('claim_online_payment', { p_reference: p.reference })
     }
   })().finally(() => { recording = null })
   return recording

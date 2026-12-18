@@ -144,7 +144,7 @@ const PAY_PROBLEMS: Record<string, string> = {
   nothing_owed: 'Nothing is owed for that round any more. Reload the page to see the latest.',
   too_much: "That's more than is owed for that round.",
   bad_amount: 'Check the amount. The smallest payment online is GH₵1.',
-  already_started: 'A payment for this round is already waiting. Approve it on your phone, or try again in a few minutes.',
+  already_started: 'A payment for this round is already open. Finish or cancel it, or try again in 30 minutes.',
   too_many: 'Too many payments started. Try again in an hour.',
   paystack_refused: "Paystack couldn't start the payment. Try again in a moment.",
 }

@@ -132,7 +132,7 @@ function CollectBody({
 
 type Step =
   | { step: 'form' }
-  | { step: 'confirm'; accountName: string; bankName: string; last4: string }
+  | { step: 'confirm'; accountName: string; named: boolean; bankName: string; last4: string }
 
 /** Choose MoMo or bank, save it with Paystack, then confirm the name it found is yours. */
 function AccountForm({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
@@ -185,9 +185,10 @@ function AccountForm({ onDone, onCancel }: { onDone: () => void; onCancel?: () =
         <p className="text-[16px]">Payments will go to</p>
         <p className="mt-1 font-display text-[22px] font-bold">{step.accountName}</p>
         <p className="tnum text-[14px] text-ink-soft">{step.bankName} ••{step.last4}</p>
-        <p className="mt-3 text-[16px] font-medium">Is that you?</p>
+        {!step.named && <p className="mt-2 text-[15px] text-ink-soft">Paystack doesn't show the name on this wallet. It's a number you confirmed with a code.</p>}
+        <p className="mt-3 text-[16px] font-medium">{step.named ? 'Is that you?' : 'Is that the right wallet?'}</p>
         <div className="mt-3 flex flex-col gap-2">
-          <Button disabled={busy} onClick={confirm}><Check size={18} /> Yes, that's me</Button>
+          <Button disabled={busy} onClick={confirm}><Check size={18} /> {step.named ? "Yes, that's me" : "Yes, that's right"}</Button>
           <Button variant="ghost" disabled={busy} onClick={() => setStep({ step: 'form' })}>No, fix the number</Button>
         </div>
         {message && <p role="alert" className="mt-3 text-[15px] font-semibold text-late">{message}</p>}
