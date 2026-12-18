@@ -59,11 +59,12 @@ Both rates live in a server table (`collect_settings`: `enabled`, `circle_percen
 
 ### 1. Organizer turns it on
 
-- In a circle's ⋯ menu: **Collect payments online**. It's **Pro only**; without Pro it opens the Pro screen. *(My call, to keep Pro valuable.)*
+- In a circle's ⋯ menu: **Collect payments online**, marked **New**. It's **free for everyone** (the user's call: Circle earns its 2% on every payment instead). Only for circles in GH₵, since Paystack here pays out in Ghana.
 - One payout account per organizer, used for all their circles. *(My call: simpler, and how people think about it.)* A circle can have collecting on or off.
 - The organizer picks **Mobile money** (network, number) or **Bank** (bank, account number), from Paystack's lists.
 - The new function `collect-setup` creates or updates the subaccount (`percentage_charge` 0, since each payment sets the charge), and returns the `account_name` Paystack found.
 - The app asks: "Payments will go to **KOFI MENSAH**. Is that you?" Only **Yes** turns collecting on. **No** keeps it off and lets them fix the number.
+- **Numbers are verified.** A mobile money payout number must first be confirmed with a 6-digit code texted to it (the same check as "My groups" below), so money can't go to a mistyped or someone else's wallet. A bank account is checked by the name Paystack finds for it.
 - Stored server-side in `collect_accounts` (owner, subaccount_code, type, display name, last 4 digits, confirmed_at), and per circle in `collect_circles` (owner, circle_id, enabled).
 
 ### 2. Member pays
@@ -72,7 +73,7 @@ Both rates live in a server table (`collect_settings`: `enabled`, `circle_percen
 - The amount defaults to everything they owe for the oldest unpaid round. They can lower it for a part payment, never raise it above what they owe for that round. One round per payment.
 - Email: Paystack requires one. The pay screen has an optional **Email for your receipt** field, so Paystack can email the member a receipt and its support can find the payment. It's remembered on that member's phone (localStorage), passed to Paystack for that payment only, and **not stored by Circle** on the server. If left blank, Circle sends a made-up address that can't receive mail, built from the member id and Circle's domain, and the member page shows the confirmation instead. It's optional because many members don't use email, and asking for one could push them back to paying MoMo directly.
 - The function `collect-start` (no sign-in; the link token is the key) takes token, member, round, amount and the optional email. It checks the email's format (and otherwise uses the made-up one), and checks that:
-  - the link is active, collecting is on, the organizer has Pro and a confirmed account;
+  - the link is active, collecting is on, the circle is in GH₵, and the organizer has a confirmed account;
   - the member is in the circle and owes at least that amount for that round, from the **online copy**, using the shared ledger code. It's bundled for the functions like `sms.js`.
 - It saves a `collect_payments` row (reference `pay-<uuid>`, owner, circle, member, round, `A`, `G`, `c`, status `started`). It calls `transaction/initialize` with `channels` MoMo and card, `callback_url` back to the member link, and returns Paystack's checkout address.
 
@@ -80,7 +81,8 @@ Both rates live in a server table (`collect_settings`: `enabled`, `circle_percen
 
 - The existing `paystack-webhook` handles both kinds, told apart by reference prefix: `circle-` is Pro, `pay-` is a member payment.
 - For `pay-`, a new database function `complete_member_payment(reference, amount, currency)` checks the amount and currency match the row. It marks it `paid` once (a repeat webhook changes nothing), and returns the row.
-- The webhook then sends the organizer an instant notification ("Ama paid GH₵200 for Makola susu"), using the push code that's already there.
+- The webhook then sends the organizer an instant notification ("Ama paid GH₵200 online for Makola susu"), using the push code that's already there, and the paying member one too ("Your GH₵200 for Makola susu was received") when that member has signed in and confirmed their number.
+- Coming back from Paystack, the member page asks the server (`collect-check`), which asks Paystack, so it shows "Payment received" even if the webhook is slow.
 
 ### 4. The organizer's phone records it
 
@@ -91,7 +93,19 @@ Both rates live in a server table (`collect_settings`: `enabled`, `circle_percen
 ### 5. Turning it off
 
 - Turning collecting off for a circle hides the Pay button at once. Payments already started still complete and are recorded.
-- If Pro lapses, the Pay button disappears, with the same rule for payments already started.
+
+### 6. Everyone sees it's new
+
+- Home shows a card once: "New: members can pay you in the app", with **Set it up** and a close button.
+- The ⋯ menu item carries a **New** label until it's been opened once. Help gets a "Members paying online" topic.
+
+## Members sign in and see their groups
+
+- Anyone can sign in with the existing email code. In Settings (and from a line on every member page, "In more than one circle? See them all in Circle") there's **My groups**.
+- To find their groups, a person confirms their phone number: they type it, the server texts a 6-digit code through Africa's Talking, they type the code. *(This is what "numbers verified" means here: nobody sees a group by typing someone else's number.)* Codes last 10 minutes, allow 5 tries, and a person can ask for at most 3 an hour (5 a day per number).
+- The server (`my_groups()`) then finds every circle, from any organizer, where a current member has that number, comparing numbers the way the app does (`024…` and `+23324…` match). It returns each circle's name, this round, whether they've paid, and its member link when the organizer has one turned on. Tapping a group opens its member page. A circle whose organizer turned the link off shows "Your organizer hasn't shared this circle's page".
+- Home shows "Groups you're in" under your own circles when there are any.
+- Confirmed numbers live in `verified_phones` (account, number), readable and removable by their owner only.
 
 ## Safety
 
@@ -102,13 +116,15 @@ Both rates live in a server table (`collect_settings`: `enabled`, `circle_percen
 
 ## Build order
 
-1. **Spike in test mode:** create a subaccount on a test MoMo number, resolve it, and run one split payment. Confirm the MoMo payout and the `transaction_charge` maths. If MoMo payouts for subaccounts aren't supported, stop and come back with options.
+1. Migration `0012`: phone codes, `verified_phones`, `my_groups()`, and the payment tables below. Applied with the Supabase CLI from here.
 2. Migration `0012_collect_payments.sql`: the tables, `collect_settings`, `complete_member_payment`, and `get_shared_circle` extended with `collecting` and online payments.
 3. Shared fee calculation (`src/lib/collect-fees.ts`), tested and bundled for the functions.
 4. `collect-setup` with the organizer's setup sheet.
 5. `collect-start` with the member page's Pay flow.
 6. Webhook routing, the organizer's phone recording payments, and the notification.
-7. End-to-end test against a local backend with a fake Paystack, then in Paystack test mode.
+7. `phone-verify` function, My groups screen, Home section, member page line.
+8. The "New" card, menu label and Help topic.
+9. Tests, a full code review, fixes, then an end-to-end run against a local backend with a fake Paystack and fake SMS. Deploy the functions and the migration. The first real payout to MoMo is checked by the user, in test mode first.
 
 ## Left to the builder
 
