@@ -2,7 +2,7 @@
 // Change the words here, not in the HTML files, then run it again.
 import fs from 'node:fs'
 
-const CONTACT = 'hello@boronlabs.app'
+const CONTACT = 'boronlabs.world@gmail.com'
 const UPDATED = '18 December 2026'
 const mail = `<a href="mailto:${CONTACT}">${CONTACT}</a>`
 
