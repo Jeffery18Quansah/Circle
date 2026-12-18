@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Bell, ChevronRight, CircleHelp, UsersRound, Vibrate, CloudUpload, DatabaseBackup, Download, Sparkles, UserRound } from 'lucide-react'
+import { checkAdmin } from '../lib/admin'
+import { Bell, ChartColumn, ChevronRight, CircleHelp, UsersRound, Vibrate, CloudUpload, DatabaseBackup, Download, Sparkles, UserRound } from 'lucide-react'
 import { lastBackupAt } from '../lib/backup'
 import { useProUntil } from '../lib/pro'
 import { install, useInstallWay } from '../lib/install'
@@ -25,6 +26,14 @@ export default function Settings() {
   const name = useMyName()
   const [naming, setNaming] = useState(false)
   const [haptics, setHaptics] = useState(hapticsEnabled)
+  // Only shows the link; the server decides again on every admin call.
+  const [admin, setAdmin] = useState(false)
+  useEffect(() => {
+    let live = true
+    if (account) checkAdmin().then((yes) => { if (live) setAdmin(yes) })
+    else setAdmin(false)
+    return () => { live = false }
+  }, [account?.id])
 
   return (
     <div className="pb-tabbar flex min-h-dvh flex-col">
@@ -135,6 +144,17 @@ export default function Settings() {
           </Link>
         </li>
       </ul>
+      {admin && (
+        <ul className="mx-5 mt-4 overflow-hidden rounded-[22px] bg-surface">
+          <li>
+            <Link to="/admin" className="block active:bg-line">
+              <Row icon={<ChartColumn size={20} />} title="Admin" detail="Circle's money, payments and texts">
+                <ChevronRight size={20} className="text-ink-faint" aria-hidden />
+              </Row>
+            </Link>
+          </li>
+        </ul>
+      )}
       <NameSheet open={naming} onClose={() => setNaming(false)} />
 
       <div className="mt-auto flex flex-col items-center gap-2 px-5 pt-14 text-center">
