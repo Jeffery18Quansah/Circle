@@ -140,6 +140,31 @@ export async function acceptReport(c: Circle, round: number, member: Member, amo
   })
 }
 
+/**
+ * Records a payment a member made online through Paystack. Unlike a report, nothing is capped: the money
+ * really arrived, so if the organizer had already marked them paid it shows as paid extra.
+ * The Paystack reference is the proof, and recording the same one twice does nothing.
+ */
+export async function recordOnlinePayment(c: Circle, round: number, member: Member, amount: number, reference: string) {
+  if (!(amount > 0)) return
+  const id = paymentId(c.id, round, member.id)
+  const proof = `Paystack ${reference}`
+  await db.transaction('rw', [db.members, db.payments, db.events], async () => {
+    const row = await db.payments.get(id)
+    if (row?.reference?.includes(proof)) return
+    const { ledger } = await currentLedger(c)
+    const d = ledger.due(member, round)
+    const paid = round2(d.paid + amount)
+    await db.payments.put({
+      ...(row ?? { id, circleId: c.id, round, memberId: member.id }),
+      paidAt: Date.now(), amount: paid, reference: [row?.reference, proof].filter(Boolean).join(', '),
+    })
+    const left = round2(d.due - paid)
+    await log(c.id, 'paid', `${member.name} paid ${formatMoney(amount, c.currency)} online for round ${round + 1}` +
+      (left > 0 ? ` (${formatMoney(left, c.currency)} still to pay)` : left < 0 ? ` (${formatMoney(-left, c.currency)} more than owed)` : ''))
+  })
+}
+
 /** Sets the language a circle's reminders are written in. */
 export const setLanguage = (circleId: string, language: Language) => db.circles.update(circleId, { language })
 

@@ -26,3 +26,17 @@ verify_jwt = false
 
 [functions.push-test]
 verify_jwt = false
+
+# Online payments and proving phone numbers: collect-setup and phone-verify read the signed-in account,
+# collect-start and collect-check are for members, who aren't signed in (the member link's token is the key).
+[functions.collect-setup]
+verify_jwt = false
+
+[functions.collect-start]
+verify_jwt = false
+
+[functions.collect-check]
+verify_jwt = false
+
+[functions.phone-verify]
+verify_jwt = false

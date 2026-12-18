@@ -8,6 +8,7 @@ import { startProfile } from './lib/profile'
 import { startReports } from './lib/reports'
 import { startPush } from './lib/push'
 import { startSync } from './lib/sync'
+import { startOnlinePayments } from './lib/online'
 
 listenForInstall()
 keepStorage()
@@ -17,6 +18,7 @@ startProfile()
 startSync()
 startReports()
 startPush()
+startOnlinePayments()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

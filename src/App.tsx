@@ -10,6 +10,7 @@ import BackupScreen from './screens/Backup'
 import Account from './screens/Account'
 import Notifications from './screens/Notifications'
 import Help from './screens/Help'
+import Groups from './screens/Groups'
 import { TabLayout } from './components/TabBar'
 import { InstallPrompt } from './components/InstallPrompt'
 import { UpdateBanner } from './components/UpdateBanner'
@@ -36,6 +37,7 @@ export default function App() {
           <Route path="/account" element={<Account />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/help" element={<Help />} />
+          <Route path="/groups" element={<Groups />} />
         </Routes>
       </main>
     </HashRouter>

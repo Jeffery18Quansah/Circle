@@ -4,6 +4,7 @@ import { dueDate, firstName, formatDay, formatMoney, isCurrentMember } from '../
 import { buildLedger, round2, shareCaption } from '../lib/ledger'
 import type { SharedCircle } from './shared-circle'
 import { ReportForm } from './ReportForm'
+import { PayForm } from './PayForm'
 
 interface MemberRecordProps { data: SharedCircle; member: Member; token: string; onReported: () => void; onClose: () => void }
 
@@ -67,8 +68,14 @@ export function MemberRecord({ data, member, token, onReported, onClose }: Membe
           })}
         </dl>
 
+        {unpaid.length > 0 && data.collect && (
+          <PayForm data={data} member={member} fees={data.collect} token={token} />
+        )}
         {unpaid.length > 0 && (
-          <ReportForm dues={unpaid} reported={reported} currency={circle.currency} token={token} onReported={onReported} />
+          <ReportForm
+            dues={unpaid} reported={reported} currency={circle.currency} token={token} onReported={onReported}
+            secondary={Boolean(data.collect)}
+          />
         )}
 
         <button

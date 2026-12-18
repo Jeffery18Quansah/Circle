@@ -47,6 +47,14 @@ const TOPICS: { title: string; body: ReactNode }[] = [
     body: <>When you’re signed in, updates you share include a link. Members open it to see who has paid, whose turn it is and what changed. Nobody can change anything from it. A member who has paid can tap their name to tell you; you’ll see it in the circle and confirm it. To stop a link working, open the circle, tap <b>⋯</b>, then <b>Member link</b>.</>,
   },
   {
+    title: 'Members paying in the app',
+    body: <>New, and free for you. Open a circle in GH₵, tap <b>⋯</b>, then <b>Payments online</b>. Choose your mobile money number (we text it a code first, so money can’t go to a mistyped number) or your bank account, and check the name Paystack shows is yours. Members then see a <b>Pay</b> button when they tap their name on the member link. They pay by mobile money or card, Circle records it for you, and the money goes to your account, usually the next working day. You get the full contribution; members pay a small fee on top.</>,
+  },
+  {
+    title: 'Seeing the groups you’re in',
+    body: <>In someone else’s circle? Sign in, go to <b>Settings</b>, then <b>My groups</b>, and confirm your phone number with a texted code. Every circle where an organizer saved that number shows up there and on your Home screen. Turn on notifications to hear when a payment you make goes through.</>,
+  },
+  {
     title: 'Quick actions',
     body: <>Swipe a circle or a name to the left to see quick actions, like Share, Remind, Part pay and Paid. Tap anywhere else to close them.</>,
   },

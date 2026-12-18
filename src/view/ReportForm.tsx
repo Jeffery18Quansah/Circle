@@ -12,10 +12,11 @@ interface ReportFormProps {
   currency: string
   token: string
   onReported: () => void
+  secondary?: boolean      // paying online is the main action; this one is for paying the organizer directly
 }
 
 /** "I've paid": sends the organizer an amount and reference to confirm. */
-export function ReportForm({ dues, reported, currency, token, onReported }: ReportFormProps) {
+export function ReportForm({ dues, reported, currency, token, onReported, secondary = false }: ReportFormProps) {
   // state
   const open = dues.filter((d) => !reported.has(d.round))
   const [filling, setFilling] = useState(false)
@@ -60,9 +61,9 @@ export function ReportForm({ dues, reported, currency, token, onReported }: Repo
       {due && !filling && (
         <button
           onClick={() => { pick(due); setFilling(true) }}
-          className="mt-3 h-13 w-full rounded-full bg-(--t) text-[16px] font-semibold text-(--t-on) active:bg-(--t-deep)"
+          className={`mt-3 h-13 w-full rounded-full text-[16px] font-semibold ${secondary ? 'bg-surface text-ink active:bg-line' : 'bg-(--t) text-(--t-on) active:bg-(--t-deep)'}`}
         >
-          I've paid
+          {secondary ? 'I paid the organizer directly' : "I've paid"}
         </button>
       )}
 
