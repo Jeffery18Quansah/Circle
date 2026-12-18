@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowLeft, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useAccount } from '../lib/cloud'
@@ -36,10 +36,13 @@ export default function Admin() {
     }
   }, [])
 
+  // Only when the person changes, not on every token refresh. Never show one account's data to the next.
+  const accountId = account?.id
   useEffect(() => {
-    if (account) load()
+    setData(null)
+    if (accountId) load()
     else setLoading(false)
-  }, [account, load])
+  }, [accountId, load])
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -82,7 +85,7 @@ export default function Admin() {
             <Attention data={data} />
             <Recent data={data} />
             <Texts data={data} />
-            <Settings data={data} onSaved={(settings) => setData({ ...data, settings })} />
+            <Settings data={data} onSaved={(settings) => setData((d) => d && { ...d, settings })} />
             <p className="text-center text-[13px] text-ink-faint">As of {when(data.now)}</p>
           </>
         )}
@@ -284,8 +287,16 @@ function Settings({ data, onSaved }: { data: AdminOverview; onSaved: (s: AdminOv
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
 
-  // A refresh brings new settings: show them.
-  useEffect(() => { setForm(settingsToForm(data.settings)) }, [data.settings])
+  // Unless the admin has typed something not yet saved, so a refresh never wipes it.
+  const shown = useRef(data.settings)
+  useEffect(() => {
+    const before = shown.current
+    shown.current = data.settings
+    setForm((f) => {
+      const edited = parseSettingsForm(f, before)
+      return 'changes' in edited && Object.keys(edited.changes).length > 0 ? f : settingsToForm(data.settings)
+    })
+  }, [data.settings])
 
   const parsed = parseSettingsForm(form, data.settings)
   const unchanged = 'changes' in parsed && Object.keys(parsed.changes).length === 0

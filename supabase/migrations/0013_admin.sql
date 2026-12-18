@@ -8,10 +8,10 @@ create table public.admins (
 );
 
 -- Settings only the back office uses. Africa's Talking's price per text isn't stored with each text,
--- so SMS cost is estimated as texts × this price (pesewas). Null: not set yet.
+-- so SMS cost is estimated as texts × this price (pesewas, fractions allowed: 2.5 = GH₵0.025). Null: not set yet.
 create table public.admin_settings (
   id             boolean primary key default true check (id),
-  sms_cost_minor integer check (sms_cost_minor >= 0)
+  sms_cost_minor numeric check (sms_cost_minor >= 0 and sms_cost_minor = round(sms_cost_minor, 2))
 );
 insert into public.admin_settings default values;
 
@@ -231,7 +231,7 @@ begin
         elsif jsonb_typeof(p -> v_key) <> 'number' then raise exception 'bad_setting:%', v_key;
         else
           v_num := (p ->> v_key)::numeric;
-          if v_num <> trunc(v_num) or v_num < 0 or v_num > 100000 then raise exception 'bad_setting:%', v_key; end if;
+          if v_num <> round(v_num, 2) or v_num < 0 or v_num > 100000 then raise exception 'bad_setting:%', v_key; end if;
         end if;
       else
         raise exception 'bad_setting:%', v_key;
@@ -246,7 +246,7 @@ begin
   if p ? 'proYearlyMinor'  then update public.pro_prices set amount_minor = (p ->> 'proYearlyMinor')::integer where plan = 'yearly'; end if;
   if p ? 'smsEnabled'      then update public.sms_settings set enabled = (p ->> 'smsEnabled')::boolean where id; end if;
   if p ? 'smsMonthlyLimit' then update public.sms_settings set monthly_limit = (p ->> 'smsMonthlyLimit')::integer where id; end if;
-  if p ? 'smsCostMinor'    then update public.admin_settings set sms_cost_minor = (p ->> 'smsCostMinor')::integer where id; end if;
+  if p ? 'smsCostMinor'    then update public.admin_settings set sms_cost_minor = (p ->> 'smsCostMinor')::numeric where id; end if;
 
   v_after := public.admin_settings_json();
 

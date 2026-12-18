@@ -30,7 +30,11 @@ describe('parseSettingsForm', () => {
   it('takes a blank SMS price as not set, and a price in cedis', () => {
     const withCost = { ...current, smsCostMinor: 4 }
     expect(parseSettingsForm({ ...settingsToForm(withCost), smsCostMinor: '' }, withCost)).toEqual({ changes: { smsCostMinor: null } })
-    expect(parseSettingsForm(form({ smsCostMinor: '0.035' }), current)).toEqual({ error: expect.stringMatching(/SMS/) })
+    expect(parseSettingsForm(form({ smsCostMinor: '0.035' }), current)).toEqual({ changes: { smsCostMinor: 3.5 } })
+    expect(parseSettingsForm(form({ smsCostMinor: '0.00001' }), current)).toEqual({ error: expect.stringMatching(/SMS/) })
+    expect(settingsToForm({ ...current, smsCostMinor: 2.5 }).smsCostMinor).toBe('0.025')
+    expect(settingsToForm({ ...current, smsCostMinor: 4 }).smsCostMinor).toBe('0.04')
+    expect(settingsToForm({ ...current, smsCostMinor: 2.55 }).smsCostMinor).toBe('0.0255')
     expect(parseSettingsForm(form({ smsCostMinor: '0.03' }), current)).toEqual({ changes: { smsCostMinor: 3 } })
   })
 

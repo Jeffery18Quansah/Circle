@@ -100,18 +100,24 @@ export function settingsToForm(s: AdminSettings): SettingsForm {
     proYearlyMinor: cedis(s.proYearlyMinor),
     smsEnabled: s.smsEnabled,
     smsMonthlyLimit: String(s.smsMonthlyLimit),
-    smsCostMinor: s.smsCostMinor === null ? '' : cedis(s.smsCostMinor),
+    // Up to 4 decimals of a cedi, at least 2: 2.5 pesewas → "0.025".
+    smsCostMinor: s.smsCostMinor === null ? '' : (s.smsCostMinor / 100).toFixed(4).replace(/(\.\d\d\d*?)0+$/, '$1'),
   }
 }
 
 const NUMBER = /^\d+(\.\d+)?$/
 
-/** Cedis typed in a box → pesewas, or null when it isn't a whole number of pesewas. */
-function toMinor(text: string): number | null {
+/**
+ * Cedis typed in a box → pesewas, or null when it has more decimals than allowed.
+ * `fraction` is how many decimals of a pesewa may be kept (2 for an SMS price: GH₵0.0255 → 2.55).
+ */
+function toMinor(text: string, fraction = 0): number | null {
   const t = text.trim()
   if (!NUMBER.test(t)) return null
-  const minor = Math.round(Number(t) * 100)
-  return Math.abs(minor - Number(t) * 100) < 1e-6 ? minor : null
+  const scale = 10 ** fraction
+  const exact = Number(t) * 100 * scale
+  const kept = Math.round(exact)
+  return Math.abs(kept - exact) < 1e-6 ? kept / scale : null
 }
 
 /** The settings that changed, checked the way the server checks them, or what's wrong. */
@@ -139,8 +145,8 @@ export function parseSettingsForm(
 
   if (form.smsCostMinor.trim() === '') next.smsCostMinor = null
   else {
-    const minor = toMinor(form.smsCostMinor)
-    if (minor === null) return { error: 'The SMS price must be in cedis, to the pesewa (for example 0.03).' }
+    const minor = toMinor(form.smsCostMinor, 2)
+    if (minor === null) return { error: 'The SMS price must be in cedis, at most 4 decimals (for example 0.025).' }
     next.smsCostMinor = minor
   }
 
