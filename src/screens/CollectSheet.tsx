@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LegalLink } from '../components/Legal'
 import { Building2, Check, Smartphone } from 'lucide-react'
 import {
   confirmPayoutAccount, isCollecting, listPayoutBanks, loadPayoutAccount, provedPhones, savePayoutAccount, setCollecting,
@@ -119,7 +120,8 @@ function CollectBody({
         {currency === COLLECT_CURRENCY && (
           <p className="text-[14px] leading-relaxed text-ink-soft">
             You get the full contribution. Members pay a small fee on top for Paystack and Circle: a {money(example.amountMinor)} contribution
-            costs them {money(example.totalMinor)}. Paying you directly and tapping “I've paid” still works too.
+            costs them {money(example.totalMinor)}. Paying you directly and tapping “I've paid” still works too.{' '}
+            <LegalLink page="payments">How payments work</LegalLink>
           </p>
         )}
         {message && <p role="alert" className="text-[15px] font-semibold text-late">{message}</p>}

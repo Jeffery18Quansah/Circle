@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LegalLink } from '../components/Legal'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Check, X } from 'lucide-react'
 import { buyPro, getPrices, proTestMode, useProUntil, waitForPayment, type Plan, type Prices } from '../lib/pro'
@@ -135,7 +136,7 @@ export default function Paywall() {
             {buying ? 'Opening Paystack…' : supabase && !account ? 'Sign in to get Pro' : until ? 'Add more time' : 'Get Pro'}
           </Button>
           <p className="mt-3 text-center text-[14px] text-ink-soft">
-            Pay once with mobile money or card. It doesn't renew by itself.
+            Pay once with mobile money or card. It doesn't renew by itself. <LegalLink page="payments">Refunds</LegalLink>
           </p>
           {message && (
             <p role="status" className="mt-3 text-center text-[15px] font-semibold">{message}</p>

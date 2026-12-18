@@ -11,6 +11,7 @@ import Account from './screens/Account'
 import Notifications from './screens/Notifications'
 import Help from './screens/Help'
 import Groups from './screens/Groups'
+import Admin from './screens/Admin'
 import { TabLayout } from './components/TabBar'
 import { InstallPrompt } from './components/InstallPrompt'
 import { UpdateBanner } from './components/UpdateBanner'
@@ -38,6 +39,7 @@ export default function App() {
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/help" element={<Help />} />
           <Route path="/groups" element={<Groups />} />
+          <Route path="/admin" element={<Admin />} />
         </Routes>
       </main>
     </HashRouter>

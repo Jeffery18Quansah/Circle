@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { LegalLink } from '../components/Legal'
 import { Smartphone } from 'lucide-react'
 import type { Member } from '../lib/db'
 import { MIN_PAYMENT_MINOR, feesFor, payableRounds, validEmail, type CollectFees } from '../lib/collect'
@@ -110,7 +111,8 @@ export function PayForm({ data, member, fees, token }: PayFormProps) {
           </button>
           {showFees && (
             <p className="mt-1 text-[14px] text-ink-soft">
-              Paystack's charge and Circle's {fees.circlePercent}%. Your organizer gets the full contribution.
+              Paystack's charge and Circle's {fees.circlePercent}%. Your organizer gets the full contribution.{' '}
+              <LegalLink page="payments">Payments and refunds</LegalLink>
             </p>
           )}
           <div className="mt-2 flex justify-between border-t-2 border-page pt-2 font-semibold"><span>You pay</span><span>{money(split.totalMinor)}</span></div>
@@ -124,6 +126,9 @@ export function PayForm({ data, member, fees, token }: PayFormProps) {
         {busy ? 'Opening Paystack…' : split ? `Pay ${money(split.totalMinor)}` : 'Pay'}
       </button>
       {problem && <p role="alert" className="text-[15px] font-semibold text-late">{problem}</p>}
+      <p className="text-center text-[13px] text-ink-soft">
+        Paid securely through Paystack. <LegalLink page="payments">Refunds</LegalLink> · <LegalLink page="terms">Terms</LegalLink> · <LegalLink page="privacy">Privacy</LegalLink>
+      </p>
     </form>
   )
 }
